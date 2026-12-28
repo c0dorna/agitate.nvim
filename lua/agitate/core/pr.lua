@@ -75,8 +75,8 @@ local BLOCKED_STATES = {
 
 ---Resolves the repository every pull request command needs.
 ---@param parameters table<string, string>
----@return table|nil context
----@return string|nil reason
+---@param callback fun(context: table|nil, reason: string|nil) Receives
+---`{ owner, repository }`, or nil and why it could not be resolved
 local function context(parameters, callback)
   local options = require('agitate.config').options
 
@@ -286,83 +286,81 @@ end
 ---@param parameters table<string, string>
 ---@param head string
 function M._create(resolved, parameters, head)
-  do
-    ---Strips an `owner:` prefix that names this repository's own owner.
-    ---
-    ---GitHub accepts a qualified head such as `octocat:feature` for a cross
-    ---repository pull request, and tolerates it for a same repository one. The
-    ---self merge check compared the raw string, so `acme:main` onto `main` in
-    ---acme's own repository slipped past it.
-    ---@param reference string
-    ---@return string
-    local function local_branch(reference)
-      return (reference:gsub('^' .. vim.pesc(resolved.owner) .. ':', ''))
+  ---Strips an `owner:` prefix that names this repository's own owner.
+  ---
+  ---GitHub accepts a qualified head such as `octocat:feature` for a cross
+  ---repository pull request, and tolerates it for a same repository one. The
+  ---self merge check compared the raw string, so `acme:main` onto `main` in
+  ---acme's own repository slipped past it.
+  ---@param reference string
+  ---@return string
+  local function local_branch(reference)
+    return (reference:gsub('^' .. vim.pesc(resolved.owner) .. ':', ''))
+  end
+
+  local function compose(base)
+    if local_branch(head) == local_branch(base) then
+      return agitate_error.throw('core.pr.Create -- Error: the head and base branches are both `' .. base .. '`.')
     end
 
-    local function compose(base)
-      if local_branch(head) == local_branch(base) then
-        return agitate_error.throw('core.pr.Create -- Error: the head and base branches are both `' .. base .. '`.')
-      end
+    editor.open({
+      -- Repository qualified so two repositories do not collide on one
+      -- buffer name.
+      name = 'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/new',
+      help = {
+        head .. ' into ' .. base,
+        'First line is the title, the rest is the body.',
+        'Write the buffer to submit, `:q!` to abandon.',
+      },
+    }, function(title, body, finish)
+      github.create_pull_request(resolved.owner, resolved.repository, {
+        title = title,
+        body = body,
+        head = head,
+        base = base,
+      }, function(created_ok, pull)
+        finish(created_ok)
 
-      editor.open({
-        -- Repository qualified so two repositories do not collide on one
-        -- buffer name.
-        name = 'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/new',
-        help = {
-          head .. ' into ' .. base,
-          'First line is the title, the rest is the body.',
-          'Write the buffer to submit, `:q!` to abandon.',
-        },
-      }, function(title, body, finish)
-        github.create_pull_request(resolved.owner, resolved.repository, {
-          title = title,
-          body = body,
-          head = head,
-          base = base,
-        }, function(created_ok, pull)
-          finish(created_ok)
+        if not created_ok then
+          return agitate_error.throw(pull)
+        end
 
-          if not created_ok then
-            return agitate_error.throw(pull)
-          end
+        -- Both are concatenated into the message, so a payload missing
+        -- either would raise while announcing the success.
+        if not pull.number or not pull.html_url then
+          return agitate_error.throw('core.pr.Create -- Error: GitHub reported success but returned no `number` or `html_url`.')
+        end
 
-          -- Both are concatenated into the message, so a payload missing
-          -- either would raise while announcing the success.
-          if not pull.number or not pull.html_url then
-            return agitate_error.throw('core.pr.Create -- Error: GitHub reported success but returned no `number` or `html_url`.')
-          end
-
-          vim.notify('Opened #' .. pull.number .. ': ' .. pull.html_url, vim.log.levels.INFO)
-        end)
+        vim.notify('Opened #' .. pull.number .. ': ' .. pull.html_url, vim.log.levels.INFO)
       end)
-    end
-
-    if parameters['-B'] then
-      return compose(parameters['-B'])
-    end
-
-    -- The default branch is a property of the repository, not something to
-    -- guess at. `main` and `master` are both still common.
-    github.get_repository(resolved.owner, resolved.repository, function(repository_ok, repository)
-      if not repository_ok then
-        return agitate_error.throw(repository)
-      end
-
-      -- `compose` builds strings from this, so a payload without it would
-      -- error while formatting rather than say what went wrong.
-      if not repository.default_branch then
-        return agitate_error.throw(
-          'core.pr.Create -- Error: GitHub returned no default branch for `'
-            .. resolved.owner
-            .. '/'
-            .. resolved.repository
-            .. '`. Pass `-B` to name the base branch explicitly.'
-        )
-      end
-
-      compose(repository.default_branch)
     end)
   end
+
+  if parameters['-B'] then
+    return compose(parameters['-B'])
+  end
+
+  -- The default branch is a property of the repository, not something to
+  -- guess at. `main` and `master` are both still common.
+  github.get_repository(resolved.owner, resolved.repository, function(repository_ok, repository)
+    if not repository_ok then
+      return agitate_error.throw(repository)
+    end
+
+    -- `compose` builds strings from this, so a payload without it would
+    -- error while formatting rather than say what went wrong.
+    if not repository.default_branch then
+      return agitate_error.throw(
+        'core.pr.Create -- Error: GitHub returned no default branch for `'
+          .. resolved.owner
+          .. '/'
+          .. resolved.repository
+          .. '`. Pass `-B` to name the base branch explicitly.'
+      )
+    end
+
+    compose(repository.default_branch)
+  end)
 end
 
 ---List the pull requests of a repository
