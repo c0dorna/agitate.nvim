@@ -230,13 +230,15 @@ function M.Create(optional_parameters)
           'First line is the title, the rest is the body.',
           'Write the buffer to submit, `:q!` to abandon.',
         },
-      }, function(title, body)
+      }, function(title, body, finish)
         github.create_pull_request(resolved.token, resolved.owner, resolved.repository, {
           title = title,
           body = body,
           head = head,
           base = base,
         }, function(created_ok, pull)
+          finish(created_ok)
+
           if not created_ok then
             return agitate_error.throw(pull)
           end
@@ -350,10 +352,10 @@ function M._comment(resolved, number)
       'Write your comment. The first line is not treated specially here.',
       'Write the buffer to submit, `:q!` to abandon.',
     },
-  }, function(_, body)
-    local text = body
-
+  }, function(_, text, finish)
     github.create_comment(resolved.token, resolved.owner, resolved.repository, number, text, function(commented_ok, comment)
+      finish(commented_ok)
+
       if not commented_ok then
         return agitate_error.throw(comment)
       end
