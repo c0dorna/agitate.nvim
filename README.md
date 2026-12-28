@@ -1,6 +1,57 @@
-# Agitate
+# <img src=".github/assets/agitate.png" height="120" align="center" alt=""> Agitate
 
 Advanced Git and GitHub abstractions for Neovim.
+
+![Creating a repository from Neovim: its page is a 404 before the command and exists after it](./.github/assets/repo-create.gif)
+
+<details>
+  <summary>Turn the current directory into that repository</summary>
+
+![AgitateRepoInit writes the README, commits and pushes, and the empty repository page now shows it](./.github/assets/repo-init.gif)
+
+</details>
+
+<details>
+  <summary>Create a branch and push it</summary>
+
+![AgitateBranchCreateCheckoutAndPush adds a branch that then appears on the branches page](./.github/assets/branch-create.gif)
+
+</details>
+
+<details>
+  <summary>Open a pull request</summary>
+
+![AgitatePrCreate opens a buffer for the title and body, and writing it opens the pull request](./.github/assets/pr-create.gif)
+
+</details>
+
+<details>
+  <summary>List, view and merge pull requests</summary>
+
+![A pull request opened from the list and merged after a confirmation](./.github/assets/pr-merge.gif)
+
+</details>
+
+<details>
+  <summary>Open, view and list issues</summary>
+
+![AgitateIssueCreate opens an issue, which is then viewed and listed](./.github/assets/issue.gif)
+
+</details>
+
+<details>
+  <summary>Add a .gitignore and a license</summary>
+
+![AgitateFileGitignore and AgitateFileLicense write both files from GitHub templates](./.github/assets/files.gif)
+
+</details>
+
+<details>
+  <summary>Make a repository private</summary>
+
+![AgitateRepoVisibility makes the repository private, so its public page becomes a 404](./.github/assets/repo-visibility.gif)
+
+</details>
 
 ## Features
 
