@@ -1,5 +1,9 @@
 local M = {}
 
+-- The registry is a peer at the package root and requires nothing itself, so
+-- depending on it here does not reverse the one way layering.
+local operations = require('agitate.operations')
+
 -- Function to get the current directory name
 function M.get_directory_name()
   return vim.fn.getcwd():match('^.+/(.+)$')
@@ -153,6 +157,120 @@ function M.encode_path_segment(segment)
   end))
 end
 
+---Runs a git command without blocking the editor.
+---
+---The contract is `service.http`'s, which is already written down: the
+---callback fires exactly once, always through `vim.schedule`, and `ok` is
+---false when the process failed to start or died, not when git merely
+---disagreed with you. The result shape matches the synchronous `M.git`, so a
+---caller reads the same two values either way, with a third that says the
+---user cancelled.
+---
+---@param argv string[] The git arguments, without `git` itself
+---@param opts table|nil `{ directory, label, target, progress, register, env }`
+---@param callback fun(output: string[], ok: boolean, cancelled: boolean)
+---@return number|nil id The registered operation, or nil when `register` is false
+function M.git_async(argv, opts, callback)
+  opts = opts or {}
+
+  local function report(lines, ok, cancelled)
+    vim.schedule(function()
+      callback(lines, ok, cancelled or false)
+    end)
+  end
+
+  if type(vim.system) ~= 'function' then
+    report({ 'agitate requires Neovim 0.10 or newer for git operations' }, false)
+
+    return nil
+  end
+
+  local command = { 'git', '-C', opts.directory or M.buffer_directory() }
+  vim.list_extend(command, argv)
+
+  -- git suppresses progress entirely when stderr is not a terminal, and under
+  -- `vim.system` it never is, so asking for it is the only way to get any.
+  if opts.progress then
+    command[#command + 1] = '--progress'
+  end
+
+  local id = nil
+
+  if opts.register ~= false then
+    id = operations.start({
+      kind = 'git',
+      label = opts.label or table.concat(argv, ' '),
+      target = opts.target,
+    })
+  end
+
+  local stderr_text = ''
+  local remainder = ''
+
+  local system_ok, handle = pcall(vim.system, command, {
+    text = true,
+    env = opts.env,
+    stderr = function(_, data)
+      if not data then
+        return
+      end
+
+      stderr_text = stderr_text .. data
+
+      if id then
+        operations.append_output(id, data)
+      end
+
+      if opts.progress then
+        local phase, fraction
+        phase, fraction, remainder = M.parse_git_progress(remainder .. data)
+
+        if fraction and id then
+          operations.progress(id, phase, fraction)
+        end
+      end
+    end,
+  }, function(completed)
+    local ok = completed.code == 0
+    local cancelled = false
+
+    if id then
+      local record = operations.get(id)
+      cancelled = record ~= nil and (record.state == 'cancelling' or record.state == 'cancelled')
+
+      operations.finish(id, ok and 'done' or 'failed')
+    end
+
+    local lines = {}
+
+    for _, stream in ipairs({ completed.stdout, stderr_text }) do
+      -- Split on carriage returns too: progress arrives separated by them, and
+      -- a newline-only split would hand back one line the width of the clone.
+      for _, line in ipairs(vim.split(stream or '', '[\r\n]')) do
+        if line ~= '' then
+          lines[#lines + 1] = line
+        end
+      end
+    end
+
+    report(lines, ok and not cancelled, cancelled)
+  end)
+
+  if not system_ok then
+    if id then
+      operations.finish(id, 'failed')
+    end
+
+    return report({ 'agitate could not start git.', tostring(handle) }, false)
+  end
+
+  if id then
+    operations.attach(id, handle)
+  end
+
+  return id
+end
+
 ---Returns the directory git commands should run in.
 ---
 ---The current buffer's directory, not the process working directory. Fugitive
@@ -171,6 +289,44 @@ function M.buffer_directory()
   local directory = vim.fn.fnamemodify(buffer_path, ':p:h')
 
   return vim.fn.isdirectory(directory) == 1 and directory or vim.fn.getcwd()
+end
+
+---Reads git's progress output.
+---
+---git writes progress to stderr, separated with carriage returns rather than
+---newlines, because on a terminal it is overwriting one line. A reader that
+---splits on newlines alone receives a single line that grows for the whole
+---clone and never parses.
+---
+---Returns the last complete update in the text, plus whatever came after it.
+---A chunk that does not end on a separator ends mid-update, and that fragment
+---is handed back so the caller can put it in front of the next read.
+---@param text string A chunk of stderr, possibly with an earlier remainder in front
+---@return string|nil phase The phase git named, such as `Receiving objects`
+---@return number|nil fraction Between 0 and 1
+---@return string remainder The incomplete tail, or an empty string
+function M.parse_git_progress(text)
+  local pieces = vim.split(text, '\r', { plain = true })
+  local remainder = ''
+
+  if not text:match('[\r\n]$') then
+    remainder = table.remove(pieces) or ''
+  end
+
+  local phase, fraction
+
+  for _, piece in ipairs(pieces) do
+    -- Not anchored: git prefixes some updates with `remote:`, and the phase
+    -- name is what follows. `[%a%s]` cannot cross a colon, so the match starts
+    -- at the phase rather than at the prefix.
+    local name, percent = piece:match('(%a[%a%s]-):%s+(%d+)%%')
+
+    if name then
+      phase, fraction = name, tonumber(percent) / 100
+    end
+  end
+
+  return phase, fraction, remainder
 end
 
 ---Runs a git command in the current buffer's repository.

@@ -42,6 +42,45 @@ describe('util', function()
     end)
   end)
 
+  describe('parse_git_progress', function()
+    it('reads a phase and a fraction from a progress line', function()
+      local phase, fraction = util.parse_git_progress('Receiving objects:  42% (123/456)\r')
+
+      assert.are.equal('Receiving objects', phase)
+      assert.are.equal(0.42, fraction)
+    end)
+
+    it('takes the last update in a chunk of several', function()
+      local _, fraction = util.parse_git_progress('Receiving objects:  10% (1/10)\rReceiving objects:  90% (9/10)\r')
+
+      assert.are.equal(0.9, fraction)
+    end)
+
+    it('keeps an incomplete update as the remainder', function()
+      local phase, fraction, remainder = util.parse_git_progress('Receiving objects:  10% (1/10)\rResolving del')
+
+      assert.are.equal('Receiving objects', phase)
+      assert.are.equal(0.1, fraction)
+      assert.are.equal('Resolving del', remainder)
+    end)
+
+    it('joins an update split across two reads', function()
+      local _, _, remainder = util.parse_git_progress('Resolving deltas:  5')
+      local phase, fraction = util.parse_git_progress(remainder .. '0% (5/10)\r')
+
+      assert.are.equal('Resolving deltas', phase)
+      assert.are.equal(0.5, fraction)
+    end)
+
+    it('reports nothing for output that carries no progress', function()
+      local phase, fraction, remainder = util.parse_git_progress('fatal: repository not found\n')
+
+      assert.is_nil(phase)
+      assert.is_nil(fraction)
+      assert.are.equal('', remainder)
+    end)
+  end)
+
   describe('parse_github_remote', function()
     it('parses an https remote', function()
       local owner, repository = util.parse_github_remote('https://github.com/octocat/hello.git')
@@ -372,5 +411,122 @@ describe('util', function()
       assert.is_true(ok)
       assert.are.equal('given-repo', output[1])
     end)
+  end)
+end)
+
+describe('util.git_async', function()
+  local util = require('agitate.util')
+  local operations = require('agitate.operations')
+  local original_system, original_defer
+  local command, system_opts, on_exit, killed, start_fails
+
+  before_each(function()
+    original_system, original_defer = vim.system, operations._defer
+    command, system_opts, on_exit, killed, start_fails = nil, nil, nil, {}, false
+
+    operations._defer = function() end
+
+    vim.system = function(argv, opts, callback)
+      if start_fails then
+        error('no git here')
+      end
+
+      command, system_opts, on_exit = argv, opts, callback
+
+      local log = killed
+
+      return {
+        kill = function(_, signal)
+          log[#log + 1] = signal
+        end,
+      }
+    end
+  end)
+
+  after_each(function()
+    vim.system, operations._defer = original_system, original_defer
+  end)
+
+  it('runs git in the given directory', function()
+    util.git_async({ 'status' }, { directory = '/tmp/elsewhere' }, function() end)
+
+    assert.are.same({ 'git', '-C', '/tmp/elsewhere', 'status' }, command)
+  end)
+
+  it('asks git for progress only when progress is wanted', function()
+    util.git_async({ 'clone', 'url' }, {}, function() end)
+    assert.are.equal(0, vim.fn.index(command, '--progress') + 1)
+
+    util.git_async({ 'clone', 'url' }, { progress = true }, function() end)
+    assert.is_true(vim.fn.index(command, '--progress') >= 0)
+  end)
+
+  it('calls back exactly once with the output and the result', function()
+    local calls, lines, ok = 0, nil, nil
+
+    util.git_async({ 'status' }, {}, function(output, succeeded)
+      calls = calls + 1
+      lines, ok = output, succeeded
+    end)
+
+    system_opts.stderr(nil, 'warning: something\n')
+    on_exit({ code = 0, stdout = 'On branch main\n' })
+    vim.wait(50, function()
+      return calls > 0
+    end)
+
+    assert.are.equal(1, calls)
+    assert.is_true(ok)
+    assert.are.same({ 'On branch main', 'warning: something' }, lines)
+  end)
+
+  it('calls back when the process cannot start at all', function()
+    start_fails = true
+
+    local ok = nil
+
+    util.git_async({ 'status' }, {}, function(_, succeeded)
+      ok = succeeded
+    end)
+
+    vim.wait(50, function()
+      return ok ~= nil
+    end)
+
+    assert.is_false(ok)
+  end)
+
+  it('registers an operation by default and skips it on request', function()
+    local registered = util.git_async({ 'status' }, { label = 'status' }, function() end)
+    local skipped = util.git_async({ 'symbolic-ref', 'HEAD' }, { register = false }, function() end)
+
+    assert.is_not_nil(operations.get(registered))
+    assert.is_nil(skipped)
+  end)
+
+  it('puts the phase and the fraction on the record', function()
+    local id = util.git_async({ 'clone', 'url' }, { progress = true }, function() end)
+
+    system_opts.stderr(nil, 'Receiving objects:  42% (42/100)\r')
+
+    assert.are.equal('Receiving objects', operations.get(id).phase)
+    assert.are.equal(0.42, operations.get(id).progress)
+  end)
+
+  it('reports a cancelled process as cancelled rather than as a failure', function()
+    local cancelled = nil
+
+    local id = util.git_async({ 'clone', 'url' }, {}, function(_, _, was_cancelled)
+      cancelled = was_cancelled
+    end)
+
+    operations.cancel(id)
+    on_exit({ signal = 15, code = nil, stdout = '' })
+    vim.wait(50, function()
+      return cancelled ~= nil
+    end)
+
+    assert.is_true(cancelled)
+    assert.are.equal('cancelled', operations.get(id).state)
   end)
 end)

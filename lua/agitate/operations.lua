@@ -182,6 +182,18 @@ function M.cancel(id)
   end)
 end
 
+---Records how far along an operation is.
+---@param id number
+---@param phase string|nil What git called this part of the work
+---@param fraction number|nil Between 0 and 1
+function M.progress(id, phase, fraction)
+  local record = records[id]
+
+  if record then
+    record.phase, record.progress = phase, fraction
+  end
+end
+
 ---@param id number
 ---@return table|nil
 function M.get(id)
