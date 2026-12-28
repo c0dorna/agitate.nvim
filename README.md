@@ -74,6 +74,7 @@ context and the action. Example:
 - **Pr**: Actions on the pull requests of the repository.
 - **Issue**: Actions on the issues of the repository.
 - **Op**: What Agitate itself has in flight.
+- **Token**: The credential Agitate talks to GitHub with.
 
 You can easily verify what the commands are and what they do by looking at the
 [files in the `api` directory](./lua/agitate/api). But here's a quick overview:
@@ -214,6 +215,13 @@ and repository anywhere below.
   progress for one, so a bar would be a guess. It has nothing to open either,
   since the only address it knows is the API endpoint.
 
+#### Token
+
+- `:AgitateTokenReload` - Resolve the GitHub access token again.  
+  Takes no arguments. Agitate resolves the token once per session, so this is
+  what you run after rotating it or unlocking your password manager. It reports
+  which source answered and never prints the token itself.
+
 ## Usage
 
 You can use the commands directly from the command line, but it is recommended
@@ -252,9 +260,6 @@ use {
   'c0dorna/agitate.nvim',
   config = function()
     require('agitate').setup({
-      github_username = '<make sure to set this>',
-      github_access_token = '<make sure to set this>',
-
       -- your configuration here
     })
   end,
@@ -263,17 +268,27 @@ use {
 
 ## Configuration
 
-In order to communicate with the GitHub API and effectively use Agitate, you need
-to provide your GitHub username and an access token. The **Repo** commands only
-work with GitHub repositories for now and require both the username (to figure out
-the URL of the repo) and the access token (to authenticate with the GitHub API).
+Agitate talks to the GitHub API with your access token, and builds URLs from your
+GitHub username. Neither has to be written in your configuration: if you have
+[gh](https://cli.github.com) installed and logged in, Agitate reads the token from
+`gh auth token` and the login from `gh api user`, so an empty configuration works.
+
+If you would rather keep the token in a password manager, set
+`github_access_token_cmd` to a command that prints it. A table is the exact
+argument vector, a string runs through `sh -c` so a pipeline works. The command
+runs once per session, and its output never reaches a buffer, a message or the
+operations list.
+
+Resolution order is `github_access_token`, then `github_access_token_cmd`, then
+`gh auth token`. The **Repo** commands only work with GitHub repositories for now.
 
 Currently, Agitate supports the following options with the following defaults:
 
 ```lua
 require('agitate').setup({
-  github_username = nil, -- replace with your github username
-  github_access_token = nil, -- replace with your github access token
+  github_username = nil, -- your github username, or let `gh` answer
+  github_access_token = nil, -- your github access token, written down
+  github_access_token_cmd = nil, -- or a command that prints it: a string or an argument vector
 
   repo = { -- Repository configuration
     init = { -- Initializing repositories context

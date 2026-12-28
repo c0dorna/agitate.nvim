@@ -278,7 +278,14 @@ function M.Funding(optional_parameters)
   local username = parameters['-u'] or options.github_username
 
   if not username then
-    return agitate_error.throw('core.file.Funding -- Error: no username to fund. Pass `-u` or set `github_username`.')
+    -- The account being funded is a GitHub identity, so `gh` can name it.
+    return require('agitate.service.token').username(function(login)
+      if not login then
+        return agitate_error.throw('core.file.Funding -- Error: no username to fund. Pass `-u` or set `github_username`.')
+      end
+
+      M.Funding({ '-u', login })
+    end)
   end
 
   -- The name goes into a YAML flow sequence, where a `]` or a `,` would

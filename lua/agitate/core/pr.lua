@@ -87,17 +87,29 @@ local function context(parameters, callback)
   end
 
   util.origin_repository(function(origin_owner, origin_repository)
-    local owner = parameters['-u'] or origin_owner or options.github_username
     local repository = parameters['-r'] or origin_repository
 
-    if not owner or not repository then
-      return callback(
-        nil,
-        'could not determine which repository to use.' .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
-      )
+    local function settle(owner)
+      if not owner or not repository then
+        return callback(
+          nil,
+          'could not determine which repository to use.' .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
+        )
+      end
+
+      callback({ owner = owner, repository = repository })
     end
 
-    callback({ owner = owner, repository = repository })
+    local named = parameters['-u'] or origin_owner or options.github_username
+
+    if named then
+      return settle(named)
+    end
+
+    -- Nothing named the owner and the remote did not say, so ask `gh` who is
+    -- logged in before refusing. A configuration with nothing in it is then
+    -- still enough to work inside a fork or a checkout with no GitHub remote.
+    require('agitate.service.token').username(settle)
   end)
 end
 

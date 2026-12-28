@@ -49,6 +49,13 @@ function M.setup()
   else
     agitate_error.throw(op_or_err)
   end
+
+  local token_ok, token_or_err = pcall(require, 'agitate.api.token')
+  if token_ok then
+    token_or_err.setup()
+  else
+    agitate_error.throw(token_or_err)
+  end
 end
 
 return M

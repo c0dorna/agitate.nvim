@@ -352,3 +352,65 @@ describe('core.pr state', function()
     assert.is_truthy(notified:find('your own pull request', 1, true))
   end)
 end)
+
+describe('core.pr owner resolution', function()
+  local http = require('agitate.service.http')
+  local util = require('agitate.util')
+  local token = require('agitate.service.token')
+  local core = require('agitate.core.pr')
+  local original_request, original_notify, original_options, original_origin, original_username
+  local captured, notified
+
+  before_each(function()
+    original_request, original_notify = http.request, vim.notify
+    original_origin, original_username = util.origin_repository, token.username
+    original_options = require('agitate.config').options
+    require('agitate').setup({})
+
+    captured, notified = nil, ''
+
+    vim.notify = function(message)
+      notified = notified .. tostring(message)
+    end
+
+    http.request = function(request, callback)
+      captured = request
+
+      callback(true, { status = 200, body = { number = 7, state = 'open' }, raw = '{}' })
+    end
+
+    -- A checkout whose `origin` is not GitHub, which is what leaves the owner
+    -- unnamed with the repository still known from `-r`.
+    util.origin_repository = function(callback)
+      callback(nil, nil)
+    end
+
+    token.username = function(callback)
+      callback('octocat', 'gh')
+    end
+  end)
+
+  after_each(function()
+    http.request, vim.notify = original_request, original_notify
+    util.origin_repository, token.username = original_origin, original_username
+    require('agitate.config').options = original_options
+  end)
+
+  it('falls back to the login gh reports when no username is configured', function()
+    core.Close({ '-n', '7', '-r', 'agitate' })
+
+    assert.is_truthy(captured)
+    assert.is_truthy(captured.url:find('repos/octocat/agitate/pulls/7', 1, true))
+  end)
+
+  it('reports that it could not tell which repository when nothing answers', function()
+    token.username = function(callback)
+      callback(nil, nil)
+    end
+
+    core.Close({ '-n', '7', '-r', 'agitate' })
+
+    assert.is_nil(captured)
+    assert.is_truthy(notified:find('could not determine which repository to use', 1, true))
+  end)
+end)

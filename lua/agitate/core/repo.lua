@@ -58,11 +58,26 @@ function M.Create(optional_parameters)
   end
 
   local repository_name = parameters['-r'] or util.get_directory_name()
-  local github_username = parameters['-u'] or options.github_username
   local is_private = visibility == 'private'
 
+  M._create(parameters['-u'] or options.github_username, repository_name, is_private)
+end
+
+---Creates the repository once the account that will own it is known.
+---@param github_username string|nil The account, or nil to ask `gh` who is logged in
+---@param repository_name string
+---@param is_private boolean
+function M._create(github_username, repository_name, is_private)
   if not github_username then
-    return agitate_error.throw('core.repo.Create -- Error: undefined GitHub username')
+    -- Nothing named the account. `gh` knows who is logged in, and asking it
+    -- is what lets the command work with an empty configuration.
+    return require('agitate.service.token').username(function(login)
+      if not login then
+        return agitate_error.throw('core.repo.Create -- Error: undefined GitHub username')
+      end
+
+      M._create(login, repository_name, is_private)
+    end)
   end
 
   github.is_organization(github_username, function(lookup_ok, result)
@@ -133,8 +148,21 @@ function M.Init(optional_parameters)
   -- An empty string passes a nil check but produces an invalid URL and an
   -- invalid git command, so `-r ""` has to be rejected here rather than
   -- surfacing later as a confusing failure.
-  if not github_username or github_username == '' or not github_repository_name or github_repository_name == '' then
+  if github_username == '' or not github_repository_name or github_repository_name == '' then
     return agitate_error.throw('core.repo.Init -- Error: undefined GitHub username or repository name')
+  end
+
+  if not github_username then
+    -- Asked before anything is written or committed, so a run that cannot
+    -- name its remote stops before it has touched the working tree. The
+    -- repository name is already settled, so the retry only needs the login.
+    return require('agitate.service.token').username(function(login)
+      if not login then
+        return agitate_error.throw('core.repo.Init -- Error: undefined GitHub username or repository name')
+      end
+
+      M.Init({ '-r', github_repository_name, '-u', login })
+    end)
   end
 
   -- The option is documented and typed as optional, so an absent value means

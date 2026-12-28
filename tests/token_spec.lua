@@ -270,3 +270,62 @@ describe('service.token', function()
     end)
   end)
 end)
+
+describe('core.token', function()
+  local core = require('agitate.core.token')
+  local token = require('agitate.service.token')
+  local original_resolve, original_invalidate, original_notify
+  local invalidations, notified
+
+  before_each(function()
+    original_resolve, original_invalidate, original_notify = token.resolve, token.invalidate, vim.notify
+    invalidations, notified = 0, ''
+
+    token.invalidate = function()
+      invalidations = invalidations + 1
+    end
+
+    token.resolve = function(callback)
+      callback('ghp_secret', 'command')
+    end
+
+    vim.notify = function(message)
+      notified = notified .. tostring(message)
+    end
+  end)
+
+  after_each(function()
+    token.resolve, token.invalidate, vim.notify = original_resolve, original_invalidate, original_notify
+  end)
+
+  it('drops the cache before resolving again', function()
+    core.Reload()
+
+    assert.are.equal(1, invalidations)
+  end)
+
+  it('reports which source answered', function()
+    core.Reload()
+
+    assert.is_truthy(notified:find('github_access_token_cmd', 1, true))
+  end)
+
+  -- The whole point of resolving from a command is that the credential is
+  -- never written down, and printing it to the message area writes it to
+  -- `:messages`, where it stays for the rest of the session.
+  it('never prints the token itself', function()
+    core.Reload()
+
+    assert.is_nil(notified:find('ghp_secret', 1, true))
+  end)
+
+  it('says so when nothing answered', function()
+    token.resolve = function(callback)
+      callback(nil, nil)
+    end
+
+    core.Reload()
+
+    assert.is_truthy(notified:find('No GitHub access token', 1, true))
+  end)
+end)
