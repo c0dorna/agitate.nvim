@@ -37,22 +37,6 @@ function M.CreateCheckoutAndPush(branch_name)
   vim.notify('Created and pushed branch `' .. branch_name .. '`.', vim.log.levels.INFO)
 end
 
----Returns the name of the currently checked out branch, or nil in a detached
----HEAD or outside a repository.
----@return string|nil
-function M._current_branch()
-  -- `symbolic-ref` rather than `rev-parse --abbrev-ref HEAD`, which exits 128
-  -- before the first commit and so reported no branch in a freshly initialised
-  -- repository. Same correction already made in `util.current_branch`.
-  local output, git_ok = util.git({ 'symbolic-ref', '--short', '--quiet', 'HEAD' })
-
-  if not git_ok or not output[1] or output[1] == '' then
-    return nil
-  end
-
-  return output[1]
-end
-
 ---Reports whether the branch has a counterpart under the given remote.
 ---
 ---Checks the local remote tracking ref rather than asking the remote, so this
@@ -135,7 +119,7 @@ function M.Delete(optional_parameters)
 
   local remote = parameters['-r'] or 'origin'
   local requested = parameters['-b']
-  local current = M._current_branch()
+  local current = util.current_branch()
 
   local plan = M._plan_delete(requested, current)
 

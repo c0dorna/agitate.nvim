@@ -222,9 +222,13 @@ function M.current_branch()
   -- branch even though it plainly has one checked out. `symbolic-ref` answers
   -- from the ref itself, so it works before the first commit, and still exits
   -- non-zero on a detached HEAD, which is the case that genuinely has none.
-  local output = vim.fn.systemlist({ 'git', 'symbolic-ref', '--short', '--quiet', 'HEAD' })
+  --
+  -- Resolved through `git`, so the answer comes from the buffer's repository
+  -- rather than the working directory. Calling git straight from the cwd read
+  -- the wrong repository whenever the two had drifted apart.
+  local output, git_ok = M.git({ 'symbolic-ref', '--short', '--quiet', 'HEAD' })
 
-  if vim.v.shell_error ~= 0 or not output[1] or output[1] == '' then
+  if not git_ok or not output[1] or output[1] == '' then
     return nil
   end
 
