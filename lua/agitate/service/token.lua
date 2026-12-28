@@ -81,10 +81,13 @@ end
 ---@param callback fun(value: string|nil, source: string|nil)
 ---@return boolean start
 local function enqueue(state, callback)
+  -- Answered in place, not scheduled. A caller that is rendering now, as the
+  -- health report is, can only use an answer it receives now, and deferring
+  -- one that is already in hand would have every run report it as pending
+  -- however warm the cache. The first answer still arrives on the main loop,
+  -- which is the part a caller cannot arrange for itself.
   if state.resolved then
-    vim.schedule(function()
-      callback(state.value, state.source)
-    end)
+    callback(state.value, state.source)
 
     return false
   end
@@ -113,6 +116,8 @@ end
 ---non-empty value wins and the result is cached for the session, the absence
 ---of one included, so a locked password manager is not asked on every
 ---command.
+---A resolution already cached answers in place; the first one answers on the
+---main loop, once the command or `gh` has finished.
 ---@param callback fun(value: string|nil, source: string|nil) Receives `nil, nil` when nothing resolved
 function M.resolve(callback)
   if not enqueue(token_state, callback) then

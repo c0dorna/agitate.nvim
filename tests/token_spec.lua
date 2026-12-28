@@ -193,6 +193,22 @@ describe('service.token', function()
       assert.are.same({ 'ghp_raced', 'ghp_raced' }, answers)
     end)
 
+    -- A report that is already rendering can only use an answer it receives
+    -- while it renders. Deferring one that is already in hand would have every
+    -- run of `:checkhealth` show the line as pending, however warm the cache.
+    it('answers a resolution it already has in place', function()
+      settled(function(done)
+        token.resolve(done)
+      end)
+
+      local value
+      token.resolve(function(resolved)
+        value = resolved
+      end)
+
+      assert.are.equal('ghp_fromcommand', value)
+    end)
+
     it('re-resolves after invalidate', function()
       settled(function(done)
         token.resolve(done)
