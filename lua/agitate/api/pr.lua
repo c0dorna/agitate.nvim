@@ -33,6 +33,8 @@ function M.setup()
   command('AgitatePrMerge', 'Merge', 'Merge a pull request')
   command('AgitatePrClose', 'Close', 'Close a pull request')
   command('AgitatePrReopen', 'Reopen', 'Reopen a closed pull request')
+  command('AgitatePrReview', 'Review', 'Submit a review verdict on a pull request')
+  command('AgitatePrApprove', 'Approve', 'Approve a pull request')
 end
 
 return M

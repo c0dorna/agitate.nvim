@@ -508,4 +508,22 @@ function M.set_pull_request_state(access_token, owner, repository, number, state
   }, (state == 'closed' and 'close' or 'reopen') .. ' pull request #' .. number, 200, callback)
 end
 
+---Submits a review verdict on a pull request.
+---
+---201 would be the obvious status for something created, but GitHub answers a
+---submitted review with 200.
+---@param access_token string
+---@param owner string
+---@param repository string
+---@param number number The pull request number
+---@param review table `{ event = string, body = string|nil }`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.create_review(access_token, owner, repository, number, review, callback)
+  M.call(access_token, {
+    path = 'repos/' .. owner .. '/' .. repository .. '/pulls/' .. number .. '/reviews',
+    method = 'POST',
+    body = { event = review.event, body = review.body },
+  }, 'review pull request #' .. number, 200, callback)
+end
+
 return M

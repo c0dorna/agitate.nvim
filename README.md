@@ -149,6 +149,14 @@ anywhere below.
   reports the state GitHub came back with, so closing something already closed
   says so.
 
+- `:AgitatePrReview` - Submit a review verdict. Takes `-n`.  
+  Pick approve, request changes or comment, then write the review in the
+  buffer that opens. Anything but an approval needs a body, which is checked
+  before the request so a refusal cannot take the text with it.
+
+- `:AgitatePrApprove` - Approve a pull request. Takes `-n`.  
+  No picker and no buffer, since an approval needs no body.
+
 #### Issue
 
 Every issue command works out the repository from the `origin` remote, so

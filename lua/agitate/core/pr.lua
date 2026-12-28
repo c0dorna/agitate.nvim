@@ -29,6 +29,33 @@ local parse_args = require('agitate.parse_args')
 
 local MERGE_METHODS = { merge = true, squash = true, rebase = true }
 
+---Verdicts GitHub refuses without a body, and how to name them in the refusal.
+---
+---`APPROVE` is the exception: an approval with nothing to add is the common
+---case. GitHub answers 422 for the other two, which would arrive after the
+---review has been written and take the text with it.
+local BODY_REQUIRED = {
+  REQUEST_CHANGES = 'requesting changes',
+  COMMENT = 'a review comment',
+}
+
+---The verdicts offered in the picker, in the order they are offered.
+local REVIEW_LABELS = { 'Approve', 'Request changes', 'Comment' }
+
+---What GitHub calls each of those verdicts.
+local REVIEW_EVENTS = {
+  ['Approve'] = 'APPROVE',
+  ['Request changes'] = 'REQUEST_CHANGES',
+  ['Comment'] = 'COMMENT',
+}
+
+---How each verdict reads once it has been submitted.
+local REVIEW_SUBMITTED = {
+  APPROVE = 'Approved',
+  REQUEST_CHANGES = 'Requested changes on',
+  COMMENT = 'Commented on',
+}
+
 ---States GitHub reports that mean a merge would not go through.
 ---
 ---`clean` and `has_hooks` are mergeable. `unstable` means required checks are
@@ -115,6 +142,26 @@ local function pull_number(value, command)
   end
 
   return number
+end
+
+---Decides whether a review verdict can be submitted with the body given.
+---
+---Kept pure, like `_plan_merge`, so the rule can be tested without a network.
+---@param event string `APPROVE`, `REQUEST_CHANGES` or `COMMENT`
+---@param body string
+---@return boolean ok
+---@return string|nil reason
+function M._plan_review(event, body)
+  local requirement = BODY_REQUIRED[event]
+
+  -- `%S` rather than a comparison with the empty string: a buffer the user
+  -- opened and left alone still holds a newline, and GitHub counts that as no
+  -- body at all.
+  if requirement and not body:find('%S') then
+    return false, requirement .. ' needs a body'
+  end
+
+  return true
 end
 
 ---Decides whether a pull request can be merged, and what to warn about.
@@ -500,6 +547,89 @@ function M.Reopen(optional_parameters)
 
     if number then
       set_state(resolved, number, 'open')
+    end
+  end)
+end
+
+---Submits a review, given an already resolved context.
+---@param resolved table
+---@param number number
+---@param event string `APPROVE`, `REQUEST_CHANGES` or `COMMENT`
+---@param body string|nil
+---@param finish fun(success: boolean)|nil The editor's completion handler, when a buffer is open
+function M._review(resolved, number, event, body, finish)
+  github.create_review(resolved.token, resolved.owner, resolved.repository, number, { event = event, body = body }, function(review_ok, review)
+    if finish then
+      finish(review_ok)
+    end
+
+    if not review_ok then
+      return agitate_error.throw(review)
+    end
+
+    vim.notify(REVIEW_SUBMITTED[event] .. ' #' .. number .. '.', vim.log.levels.INFO)
+  end)
+end
+
+---Submit a review verdict on a pull request
+---
+---The verdict is picked first and the body written second, so the help text
+---in the editor can name the verdict the text is for.
+---@param optional_parameters? string[] `-n` number, `-u` owner, `-r` repository.
+function M.Review(optional_parameters)
+  prepare({ '-n', '-u', '-r' }, optional_parameters, 'core.pr.Review', function(resolved, parameters)
+    local number = pull_number(parameters['-n'], 'core.pr.Review')
+
+    if not number then
+      return
+    end
+
+    vim.ui.select(REVIEW_LABELS, { prompt = 'Review #' .. number .. ':' }, function(label)
+      -- Dismissing the picker is a decision rather than a mistake, and nothing
+      -- has been written yet, so it passes without a word.
+      if not label then
+        return
+      end
+
+      local event = REVIEW_EVENTS[label]
+
+      editor.open({
+        name = 'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/' .. number .. '/review',
+        -- `raw`, as a comment is: a review has no title, and the title split
+        -- would eat the first line of one.
+        raw = true,
+        help = {
+          label .. ' #' .. number .. '. The whole buffer is the review body.',
+          'Write the buffer to submit, `:q!` to abandon.',
+        },
+      }, function(_, text, finish)
+        -- Checked here rather than left to GitHub: a 422 arrives after the
+        -- review has been written and would take the text with it.
+        local plan_ok, reason = M._plan_review(event, text)
+
+        if not plan_ok then
+          finish(false)
+
+          return agitate_error.throw('core.pr.Review -- Error: ' .. reason)
+        end
+
+        M._review(resolved, number, event, text, finish)
+      end)
+    end)
+  end)
+end
+
+---Approve a pull request
+---
+---Separate from `Review` because an approval needs no body, so the picker and
+---the editor would both be ceremony around a single request.
+---@param optional_parameters? string[] `-n` number, `-u` owner, `-r` repository.
+function M.Approve(optional_parameters)
+  prepare({ '-n', '-u', '-r' }, optional_parameters, 'core.pr.Approve', function(resolved, parameters)
+    local number = pull_number(parameters['-n'], 'core.pr.Approve')
+
+    if number then
+      M._review(resolved, number, 'APPROVE')
     end
   end)
 end

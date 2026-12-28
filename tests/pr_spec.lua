@@ -111,6 +111,27 @@ describe('core.pr', function()
       assert.are.equal('octocat:main', stripped)
     end)
   end)
+
+  describe('plan_review', function()
+    it('allows an approval with no body', function()
+      local ok = pr._plan_review('APPROVE', '')
+
+      assert.is_true(ok)
+    end)
+
+    it('refuses a request for changes with no body', function()
+      local ok, reason = pr._plan_review('REQUEST_CHANGES', '')
+
+      assert.is_false(ok)
+      assert.is_truthy(reason:find('body', 1, true))
+    end)
+
+    it('treats a whitespace only body as empty', function()
+      local ok = pr._plan_review('COMMENT', '  \n\t\n ')
+
+      assert.is_false(ok)
+    end)
+  end)
 end)
 
 describe('core.pr submission', function()
@@ -167,11 +188,12 @@ end)
 describe('core.pr state', function()
   local http = require('agitate.service.http')
   local core = require('agitate.core.pr')
-  local original_request, original_notify, original_options
+  local original_request, original_notify, original_options, original_select
   local captured, notified, response
 
   before_each(function()
     original_request, original_notify = http.request, vim.notify
+    original_select = vim.ui.select
     original_options = require('agitate.config').options
     require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
 
@@ -190,7 +212,11 @@ describe('core.pr state', function()
 
   after_each(function()
     http.request, vim.notify = original_request, original_notify
+    vim.ui.select = original_select
     require('agitate.config').options = original_options
+    -- The review editor leaves a named buffer behind, and the dismissal test
+    -- asserts that no editor was opened by reading the current buffer's name.
+    vim.cmd('silent! %bwipeout!')
   end)
 
   it('closes a pull request through the pulls endpoint', function()
@@ -214,5 +240,45 @@ describe('core.pr state', function()
 
     assert.is_truthy(notified:find('#7', 1, true))
     assert.is_truthy(notified:find('closed', 1, true))
+  end)
+
+  it('submits the chosen verdict with the typed body', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice('Request changes')
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    local buffer = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(buffer, 0, -1, false, { 'Needs work' })
+    vim.cmd('write')
+
+    assert.is_truthy(captured.url:find('pulls/7/reviews', 1, true))
+    assert.are.same({ event = 'REQUEST_CHANGES', body = 'Needs work' }, captured.body)
+  end)
+
+  it('does nothing when the verdict picker is dismissed', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice(nil)
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_nil(captured)
+    assert.are.equal('', vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()))
+  end)
+
+  it('approves with no editor at all', function()
+    core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.same({ event = 'APPROVE' }, captured.body)
+  end)
+
+  it("reports GitHub's refusal of a self approval", function()
+    response = { status = 422, body = { message = 'Can not approve your own pull request' }, raw = '{}' }
+
+    core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('your own pull request', 1, true))
   end)
 end)
