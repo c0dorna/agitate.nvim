@@ -258,7 +258,9 @@ describe('core.branch', function()
       local previous_buffer = vim.api.nvim_get_current_buf()
 
       vim.fn.chdir(elsewhere)
-      vim.cmd('edit ' .. vim.fn.fnameescape(buffer_repo .. '/file.txt'))
+      -- A buffer of its own. `:edit` takes over an empty current one, which then stays
+      -- behind and decides the repository for every spec after this.
+      vim.api.nvim_set_current_buf(vim.fn.bufadd(buffer_repo .. '/file.txt'))
 
       local resolved = branch._current_branch()
 
