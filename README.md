@@ -241,9 +241,11 @@ and repository anywhere below.
   retries, and for now reports why it cannot: nothing yet keeps what it was
   given, because a request's would include your token.  
   Running work shows how long it has been going, finished work how long before
-  the record is forgotten. A request shows no progress bar: GitHub reports no
-  progress for one, so a bar would be a guess. It has nothing to open either,
-  since the only address it knows is the API endpoint.
+  the record is forgotten. Work that reports a fraction gets a bar and the name
+  of the phase it is measuring, since a clone runs two of them and the bar
+  refills between the first and the second. A request shows no bar: GitHub
+  reports no progress for one, so a bar would be a guess. It has nothing to
+  open either, since the only address it knows is the API endpoint.
 
 #### Token
 

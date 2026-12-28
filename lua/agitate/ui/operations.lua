@@ -106,7 +106,13 @@ function M.render(records, now, frame)
     -- misreads for half its rows.
     local time = record.finished_at and clock(operations.RETENTION - (now - record.finished_at)) .. ' left' or clock(now - record.started_at)
 
-    lines[#lines + 1] = state.glyph .. ' ' .. pad(tostring(record.id), 4) .. pad(record.label, label_width + 2) .. bar(record, frame) .. '  ' .. time
+    -- The phase follows the bar, for the work that reports one. A clone runs
+    -- `Receiving objects` and then `Resolving deltas`, each from 0 to 100, so
+    -- a bar refilling from zero reads as a fault unless the row says what it
+    -- is measuring now.
+    local phase = (record.progress and record.phase and not record.finished_at) and '  ' .. record.phase or ''
+
+    lines[#lines + 1] = state.glyph .. ' ' .. pad(tostring(record.id), 4) .. pad(record.label, label_width + 2) .. bar(record, frame) .. '  ' .. time .. phase
     highlights[#highlights + 1] = { line = #lines, group = state.group }
   end
 

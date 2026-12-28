@@ -50,6 +50,24 @@ describe('ui.operations', function()
     assert.is_truthy(lines[2]:find('58%%'))
   end)
 
+  -- A clone reports two phases and each runs 0 to 100, so a bar that refills
+  -- from zero looks like a fault unless the row says what it is measuring.
+  it('names the phase a determinate bar is measuring', function()
+    local record = running(0)
+    record.progress, record.phase = 0.58, 'Resolving deltas'
+
+    local lines = ui.render({ record }, 0, 1)
+
+    assert.is_truthy(lines[2]:find('Resolving deltas', 1, true))
+  end)
+
+  it('says nothing about a phase a record does not have', function()
+    local record = running(0)
+    record.progress = 0.58
+
+    assert.is_truthy(ui.render({ record }, 0, 1)[2]:find('58%%'))
+  end)
+
   it('draws no bar at all on a finished row', function()
     local first = ui.render({ done(0) }, 0, 1)
     local second = ui.render({ done(0) }, 0, 2)
