@@ -1,4 +1,4 @@
-# Agitate
+# <img src=".github/assets/agitate.png" height="120" align="center" alt=""> Agitate
 
 Advanced Git and GitHub abstractions for Neovim.
 
