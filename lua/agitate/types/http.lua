@@ -1,7 +1,10 @@
 ---@class HttpRequest
 ---@field url string The full URL to request
 ---@field method? string The HTTP verb, defaults to `GET`
----@field token? string GitHub access token, sent as a Bearer credential
+---@field token? string GitHub access token, sent as a Bearer credential.
+---Omit it and the transport resolves one, which is what every caller inside
+---Agitate does. Pass one to take that over, for a request that must use a
+---specific credential or none at all.
 ---@field body? table Encoded as JSON and sent as the request body
 
 ---@class HttpResponse

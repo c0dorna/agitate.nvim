@@ -110,6 +110,10 @@ end
 ---most of the `vim.api` surface is off limits, so scheduling here means no
 ---caller has to remember to.
 ---
+---A request that carries no token has one resolved for it. The transport is
+---the only layer that sees the status code before it is collapsed into a
+---message, so it is also the only layer that can drop a stale token on a 401.
+---
 ---@param request HttpRequest The request to perform
 ---@param callback fun(ok: boolean, result: HttpResponse|AgitateError) Completion handler
 ---@return number id The operation this request registered, for `operations.cancel`
@@ -153,57 +157,89 @@ function M.request(request, callback)
     end)
   end
 
-  local system_ok, system_err = pcall(vim.system, argv, {
-    stdin = M._build_config(request.token),
-    text = true,
-  }, function(completed)
-    -- A killed process reports `signal` with `code` left nil, so testing the
-    -- code alone both misread that as an exit and concatenated nil into the
-    -- message, replacing the real reason with a Lua error.
-    if completed.signal ~= nil and completed.signal ~= 0 then
-      return finish(false, {
-        message = 'service.http -- Error: curl was terminated by signal ' .. tostring(completed.signal) .. '.',
+  ---Spawns the request once a credential is settled.
+  ---@param bearer string|nil
+  ---@param resolved boolean Whether this layer resolved it, rather than the caller
+  local function spawn(bearer, resolved)
+    local system_ok, system_err = pcall(vim.system, argv, {
+      stdin = M._build_config(bearer),
+      text = true,
+    }, function(completed)
+      -- A killed process reports `signal` with `code` left nil, so testing the
+      -- code alone both misread that as an exit and concatenated nil into the
+      -- message, replacing the real reason with a Lua error.
+      if completed.signal ~= nil and completed.signal ~= 0 then
+        return finish(false, {
+          message = 'service.http -- Error: curl was terminated by signal ' .. tostring(completed.signal) .. '.',
+        })
+      end
+
+      if completed.code ~= 0 then
+        return finish(false, {
+          message = 'service.http -- Error: curl exited with code '
+            .. tostring(completed.code)
+            .. '.\n'
+            .. (completed.stderr ~= nil and completed.stderr ~= '' and completed.stderr or 'No error output.'),
+        })
+      end
+
+      local raw, status = M._split_response(completed.stdout)
+
+      if not status then
+        return finish(false, {
+          message = 'service.http -- Error: could not read a status code from the response.\nRaw output: ' .. raw,
+        })
+      end
+
+      -- Only a token this layer resolved is dropped. A caller that passed its
+      -- own credential owns it, and clearing the session cache on its behalf
+      -- would re-prompt a password manager for a failure that was never the
+      -- cached token's.
+      if status == 401 and resolved then
+        require('agitate.service.token').invalidate()
+      end
+
+      local decode_ok, decoded = pcall(vim.json.decode, raw, { luanil = { object = true } })
+
+      -- Recorded so the view has something to show. A request writes nothing
+      -- until it is done, so this is the only moment its output exists.
+      operations.append_output(id, raw)
+
+      finish(true, {
+        status = status,
+        body = decode_ok and decoded or nil,
+        raw = raw,
       })
-    end
+    end)
 
-    if completed.code ~= 0 then
-      return finish(false, {
-        message = 'service.http -- Error: curl exited with code '
-          .. tostring(completed.code)
-          .. '.\n'
-          .. (completed.stderr ~= nil and completed.stderr ~= '' and completed.stderr or 'No error output.'),
+    if not system_ok then
+      finish(false, {
+        message = 'service.http -- Error: could not start curl.\n' .. tostring(system_err),
       })
+    else
+      -- On success `pcall` hands back the `vim.system` object in the slot named
+      -- for the error. Keeping it is what makes a cancel possible at all.
+      operations.attach(id, system_err)
     end
+  end
 
-    local raw, status = M._split_response(completed.stdout)
-
-    if not status then
-      return finish(false, {
-        message = 'service.http -- Error: could not read a status code from the response.\nRaw output: ' .. raw,
-      })
-    end
-
-    local decode_ok, decoded = pcall(vim.json.decode, raw, { luanil = { object = true } })
-
-    -- Recorded so the view has something to show. A request writes nothing
-    -- until it is done, so this is the only moment its output exists.
-    operations.append_output(id, raw)
-
-    finish(true, {
-      status = status,
-      body = decode_ok and decoded or nil,
-      raw = raw,
-    })
-  end)
-
-  if not system_ok then
-    finish(false, {
-      message = 'service.http -- Error: could not start curl.\n' .. tostring(system_err),
-    })
+  if request.token ~= nil then
+    spawn(request.token, false)
   else
-    -- On success `pcall` hands back the `vim.system` object in the slot named
-    -- for the error. Keeping it is what makes a cancel possible at all.
-    operations.attach(id, system_err)
+    -- Resolution can prompt a password manager and take seconds, so the
+    -- record is registered before it starts: the operation is visible and
+    -- cancellable for that whole window, not only once curl is running.
+    require('agitate.service.token').resolve(function(value)
+      local record = operations.get(id)
+
+      -- Cancelled while the token resolved. Spawning now would start work the
+      -- user already called off, and nothing would be left to kill it.
+      if record ~= nil and (record.state == 'cancelling' or record.state == 'cancelled') then
+        return finish(false, { message = 'Cancelled.' })
+      end
+
+      spawn(value, true)
+    end)
   end
 
   return id

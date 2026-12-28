@@ -207,12 +207,20 @@ end)
 describe('service.http registration', function()
   local http = require('agitate.service.http')
   local operations = require('agitate.operations')
-  local original_system, original_defer
+  local token = require('agitate.service.token')
+  local original_system, original_defer, original_resolve
   local on_exit, killed, start_fails
 
   before_each(function()
-    original_system, original_defer = vim.system, operations._defer
+    original_system, original_defer, original_resolve = vim.system, operations._defer, token.resolve
     killed, on_exit, start_fails = {}, nil, false
+
+    -- Answered in place rather than on the main loop. These tests are about
+    -- what the registry records, and a scheduled answer would have curl spawn
+    -- after the assertions rather than before them.
+    token.resolve = function(callback)
+      callback(nil, nil)
+    end
 
     -- The escalation runs at once, so the two signals are observable without
     -- waiting out the grace period.
@@ -241,7 +249,7 @@ describe('service.http registration', function()
   end)
 
   after_each(function()
-    vim.system, operations._defer = original_system, original_defer
+    vim.system, operations._defer, token.resolve = original_system, original_defer, original_resolve
   end)
 
   it('registers a running operation and hands back its id', function()
@@ -368,5 +376,118 @@ describe('service.http registration', function()
     -- is on its way out; here it fires only because the spec's `_defer` is
     -- immediate.
     assert.are.equal('sigterm', killed[1])
+  end)
+end)
+
+describe('service.http token resolution', function()
+  local http = require('agitate.service.http')
+  local operations = require('agitate.operations')
+  local token = require('agitate.service.token')
+  local original_system, original_resolve, original_invalidate, original_defer
+  local stdin, spawns, invalidations, on_exit, held
+
+  before_each(function()
+    original_system, original_resolve, original_invalidate = vim.system, token.resolve, token.invalidate
+    original_defer = operations._defer
+    stdin, spawns, invalidations, on_exit, held = nil, 0, 0, nil, nil
+
+    operations._defer = function(_, fn)
+      fn()
+    end
+
+    -- Answered at once unless a test holds it, which is how the window
+    -- between registering an operation and spawning its process is reached.
+    token.resolve = function(callback)
+      if held ~= nil then
+        held = callback
+        return
+      end
+
+      callback('ghp_resolved', 'command')
+    end
+
+    token.invalidate = function()
+      invalidations = invalidations + 1
+    end
+
+    vim.system = function(_, options, callback)
+      spawns, stdin, on_exit = spawns + 1, options.stdin, callback
+
+      return { kill = function() end }
+    end
+  end)
+
+  after_each(function()
+    vim.system, token.resolve, token.invalidate = original_system, original_resolve, original_invalidate
+    operations._defer = original_defer
+  end)
+
+  it('resolves a token when the request carries none', function()
+    http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    assert.is_truthy(stdin:find('header = "Authorization: Bearer ghp_resolved"', 1, true))
+  end)
+
+  it('uses the token the request carries without resolving', function()
+    local resolved = false
+    token.resolve = function()
+      resolved = true
+    end
+
+    http.request({ url = 'https://api.github.com/user', token = 'ghp_explicit' }, function() end)
+
+    assert.is_false(resolved)
+    assert.is_truthy(stdin:find('header = "Authorization: Bearer ghp_explicit"', 1, true))
+  end)
+
+  it('drops the cached token when GitHub answers 401', function()
+    http.request({ url = 'https://api.github.com/user' }, function() end)
+    on_exit({ code = 0, stdout = '{"message":"Bad credentials"}\n401', stderr = '' })
+
+    assert.are.equal(1, invalidations)
+  end)
+
+  it('keeps the cache when a 401 answers a token the caller supplied', function()
+    http.request({ url = 'https://api.github.com/user', token = 'ghp_explicit' }, function() end)
+    on_exit({ code = 0, stdout = '{"message":"Bad credentials"}\n401', stderr = '' })
+
+    assert.are.equal(0, invalidations)
+  end)
+
+  it('leaves the cache alone on any other status', function()
+    http.request({ url = 'https://api.github.com/user' }, function() end)
+    on_exit({ code = 0, stdout = '{"login":"octocat"}\n200', stderr = '' })
+
+    assert.are.equal(0, invalidations)
+  end)
+
+  it('hands back a cancellable operation id before the token resolves', function()
+    held = false
+
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    assert.are.equal('running', operations.get(id).state)
+    assert.are.equal(0, spawns)
+  end)
+
+  it('never spawns a request that was cancelled while the token resolved', function()
+    held = false
+
+    local reported
+    local id = http.request({ url = 'https://api.github.com/user' }, function(_, result)
+      reported = result
+    end)
+
+    operations.cancel(id)
+    held('ghp_resolved', 'command')
+
+    assert.are.equal(0, spawns)
+    assert.are.equal('cancelled', operations.get(id).state)
+
+    vim.wait(2000, function()
+      return reported ~= nil
+    end)
+
+    assert.is_true(reported.cancelled)
   end)
 end)
