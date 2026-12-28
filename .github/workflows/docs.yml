@@ -1,0 +1,55 @@
+name: Docs
+
+# The help file is generated from the README rather than written twice. Running
+# only on `main` keeps the generated file out of pull request diffs, where it
+# would conflict on every merge.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - README.md
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+jobs:
+  vimdoc:
+    name: panvimdoc
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build doc/agitate.txt
+        uses: kdheepak/panvimdoc@v6.2.0
+        with:
+          vimdoc: agitate
+          pandoc: README.md
+          description: Advanced Git and GitHub abstractions for Neovim
+          version: Neovim >= 0.10
+          # The README opens with the project name as its only level one
+          # heading. Shifted up, every section becomes a level one heading of
+          # its own, so a tag reads `agitate-features` rather than repeating
+          # the name twice.
+          shiftheadinglevelby: -1
+          demojify: true
+          treesitter: true
+
+      # Committed by hand rather than through an action, to keep the workflow's
+      # dependencies to the one that does the work. `doc/tags` is deliberately
+      # neither generated nor committed: plugin managers run `:helptags` on
+      # install, and a committed tags file conflicts on every merge.
+      - name: Commit the generated help file
+        run: |
+          if git diff --quiet -- doc/agitate.txt; then
+            echo "doc/agitate.txt is already up to date."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add doc/agitate.txt
+          git commit -m "docs(vimdoc): regenerate the help file from the README"
+          git push

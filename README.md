@@ -2,6 +2,8 @@
 
 Advanced Git and GitHub abstractions for Neovim.
 
+<!-- panvimdoc-ignore-start -->
+
 ![Creating a repository from Neovim: its page is a 404 before the command and exists after it](./.github/assets/repo-create.gif)
 
 <details>
@@ -52,6 +54,8 @@ Advanced Git and GitHub abstractions for Neovim.
 ![AgitateRepoVisibility makes the repository private, so its public page becomes a 404](./.github/assets/repo-visibility.gif)
 
 </details>
+
+<!-- panvimdoc-ignore-end -->
 
 ## Features
 
