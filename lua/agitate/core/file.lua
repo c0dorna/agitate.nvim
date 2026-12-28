@@ -126,7 +126,6 @@ end
 ---@param optional_parameters? string[] `-t` selects the template by name.
 ---Without it, the available templates are offered for selection.
 function M.Gitignore(optional_parameters)
-  local options = require('agitate.config').options
   local parameters, leftover, incomplete = parse_args({ '-t' }, optional_parameters)
 
   if #incomplete > 0 then
@@ -137,10 +136,8 @@ function M.Gitignore(optional_parameters)
     return agitate_error.throw('core.file.Gitignore -- Error: unrecognised arguments: ' .. table.concat(leftover, ' '))
   end
 
-  local token = options.github_access_token
-
   local function fetch(template)
-    github.get_gitignore_template(token, template, function(fetch_ok, result)
+    github.get_gitignore_template(template, function(fetch_ok, result)
       if not fetch_ok then
         return agitate_error.throw(result)
       end
@@ -160,7 +157,7 @@ function M.Gitignore(optional_parameters)
     return fetch(parameters['-t'])
   end
 
-  github.list_gitignore_templates(token, function(list_ok, templates)
+  github.list_gitignore_templates(function(list_ok, templates)
     if not list_ok then
       return agitate_error.throw(templates)
     end
@@ -190,7 +187,6 @@ function M.License(optional_parameters)
     return agitate_error.throw('core.file.License -- Error: unrecognised arguments: ' .. table.concat(leftover, ' '))
   end
 
-  local token = options.github_access_token
   -- Navigated defensively: `file` and `file.license` are optional in the
   -- config type, so a hand assembled options table can omit them and the
   -- fallback to `github_username` should still work rather than raise.
@@ -210,7 +206,7 @@ function M.License(optional_parameters)
   end
 
   local function fetch(key)
-    github.get_license(token, key, function(fetch_ok, result)
+    github.get_license(key, function(fetch_ok, result)
       if not fetch_ok then
         return agitate_error.throw(result)
       end
@@ -231,7 +227,7 @@ function M.License(optional_parameters)
     return fetch(parameters['-l'])
   end
 
-  github.list_licenses(token, function(list_ok, licenses)
+  github.list_licenses(function(list_ok, licenses)
     if not list_ok then
       return agitate_error.throw(licenses)
     end

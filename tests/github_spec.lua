@@ -55,19 +55,18 @@ describe('service.github', function()
     it('passes the path, method and body to the transport', function()
       respond_with(true, { status = 200, body = {}, raw = '{}' })
 
-      github.call('token', { path = 'repos/acme/thing', method = 'PATCH', body = { a = 1 } }, 'do it', 200, function() end)
+      github.call({ path = 'repos/acme/thing', method = 'PATCH', body = { a = 1 } }, 'do it', 200, function() end)
 
       assert.are.equal('https://api.github.com/repos/acme/thing', captured_request.url)
       assert.are.equal('PATCH', captured_request.method)
       assert.are.same({ a = 1 }, captured_request.body)
-      assert.are.equal('token', captured_request.token)
     end)
 
     it('succeeds only on the expected status', function()
       respond_with(true, { status = 200, body = { ok = true }, raw = '{}' })
 
       local result_ok
-      github.call('token', { path = 'x' }, 'do it', 201, function(value_ok)
+      github.call({ path = 'x' }, 'do it', 201, function(value_ok)
         result_ok = value_ok
       end)
 
@@ -78,7 +77,7 @@ describe('service.github', function()
       respond_with(true, { status = 201, body = { id = 7 }, raw = '{}' })
 
       local result
-      github.call('token', { path = 'x' }, 'do it', 201, function(_, value)
+      github.call({ path = 'x' }, 'do it', 201, function(_, value)
         result = value
       end)
 
@@ -91,7 +90,7 @@ describe('service.github', function()
       respond_with(true, { status = 200, body = nil, raw = '<html>hello</html>' })
 
       local result_ok, result
-      github.call('token', { path = 'x' }, 'do it', 200, function(value_ok, value)
+      github.call({ path = 'x' }, 'do it', 200, function(value_ok, value)
         result_ok, result = value_ok, value
       end)
 
@@ -103,7 +102,7 @@ describe('service.github', function()
       respond_with(false, { message = 'curl exited with code 6' })
 
       local result_ok, result
-      github.call('token', { path = 'x' }, 'do it', 200, function(value_ok, value)
+      github.call({ path = 'x' }, 'do it', 200, function(value_ok, value)
         result_ok, result = value_ok, value
       end)
 
@@ -117,7 +116,7 @@ describe('service.github', function()
       respond_with(true, { status = 200, body = { login = 'acme' }, raw = '{}' })
 
       local result
-      github.is_organization('token', 'acme', function(_, value)
+      github.is_organization('acme', function(_, value)
         result = value
       end)
 
@@ -129,7 +128,7 @@ describe('service.github', function()
       respond_with(true, { status = 404, body = { message = 'Not Found' }, raw = '{}' })
 
       local lookup_ok, result
-      github.is_organization('token', 'octocat', function(value_ok, value)
+      github.is_organization('octocat', function(value_ok, value)
         lookup_ok, result = value_ok, value
       end)
 
@@ -143,7 +142,7 @@ describe('service.github', function()
       respond_with(true, { status = 401, body = { message = 'Bad credentials' }, raw = '{}' })
 
       local lookup_ok, result
-      github.is_organization('token', 'acme', function(value_ok, value)
+      github.is_organization('acme', function(value_ok, value)
         lookup_ok, result = value_ok, value
       end)
 
@@ -157,7 +156,7 @@ describe('service.github', function()
       respond_with(true, { status = 200, body = nil, raw = '<html>proxy</html>' })
 
       local lookup_ok, result
-      github.is_organization('token', 'acme', function(value_ok, value)
+      github.is_organization('acme', function(value_ok, value)
         lookup_ok, result = value_ok, value
       end)
 
@@ -169,7 +168,7 @@ describe('service.github', function()
       respond_with(false, { message = 'curl exited with code 6' })
 
       local lookup_ok, result
-      github.is_organization('token', 'acme', function(value_ok, value)
+      github.is_organization('acme', function(value_ok, value)
         lookup_ok, result = value_ok, value
       end)
 
@@ -183,11 +182,10 @@ describe('service.github', function()
       local raw, body = fixture('repo_create_success')
       respond_with(true, { status = 201, body = body, raw = raw })
 
-      github.create_repository('token', { name = 'agitate', is_private = true, path = 'orgs/acme' }, function() end)
+      github.create_repository({ name = 'agitate', is_private = true, path = 'orgs/acme' }, function() end)
 
       assert.are.equal('POST', captured_request.method)
       assert.are.equal('https://api.github.com/orgs/acme/repos', captured_request.url)
-      assert.are.equal('token', captured_request.token)
       assert.are.same({ name = 'agitate', private = true }, captured_request.body)
     end)
 
@@ -196,7 +194,7 @@ describe('service.github', function()
       respond_with(true, { status = 201, body = body, raw = raw })
 
       local created_ok, repository
-      github.create_repository('token', { name = 'agitate', is_private = false, path = 'user' }, function(value_ok, value)
+      github.create_repository({ name = 'agitate', is_private = false, path = 'user' }, function(value_ok, value)
         created_ok, repository = value_ok, value
       end)
 
@@ -209,7 +207,7 @@ describe('service.github', function()
       respond_with(true, { status = 422, body = body, raw = raw })
 
       local created_ok, result
-      github.create_repository('token', { name = 'agitate', is_private = false, path = 'user' }, function(value_ok, value)
+      github.create_repository({ name = 'agitate', is_private = false, path = 'user' }, function(value_ok, value)
         created_ok, result = value_ok, value
       end)
 
@@ -221,7 +219,7 @@ describe('service.github', function()
       respond_with(true, { status = 201, body = { name = 'agitate' }, raw = '{"name":"agitate"}' })
 
       local created_ok, result
-      github.create_repository('token', { name = 'agitate', is_private = false, path = 'user' }, function(value_ok, value)
+      github.create_repository({ name = 'agitate', is_private = false, path = 'user' }, function(value_ok, value)
         created_ok, result = value_ok, value
       end)
 
@@ -233,21 +231,19 @@ describe('service.github', function()
     it('patches the repository with the requested visibility', function()
       respond_with(true, { status = 200, body = { html_url = 'https://github.com/acme/agitate' }, raw = '{}' })
 
-      github.set_repository_visibility('token', 'acme', 'agitate', true, function() end)
+      github.set_repository_visibility('acme', 'agitate', true, function() end)
 
       assert.are.equal('PATCH', captured_request.method)
       assert.are.equal('https://api.github.com/repos/acme/agitate', captured_request.url)
       assert.are.same({ private = true }, captured_request.body)
       -- An unauthenticated PATCH would 404 rather than change anything, so the
-      -- token reaching the transport is part of the contract.
-      assert.are.equal('token', captured_request.token)
     end)
 
     it('fails when a 200 carries no JSON body', function()
       respond_with(true, { status = 200, body = nil, raw = '<html>proxy</html>' })
 
       local changed_ok, result
-      github.set_repository_visibility('token', 'acme', 'agitate', true, function(value_ok, value)
+      github.set_repository_visibility('acme', 'agitate', true, function(value_ok, value)
         changed_ok, result = value_ok, value
       end)
 
@@ -259,7 +255,7 @@ describe('service.github', function()
       respond_with(true, { status = 403, body = { message = 'Must have admin rights' }, raw = '{}' })
 
       local changed_ok, result
-      github.set_repository_visibility('token', 'acme', 'agitate', false, function(value_ok, value)
+      github.set_repository_visibility('acme', 'agitate', false, function(value_ok, value)
         changed_ok, result = value_ok, value
       end)
 
@@ -274,7 +270,7 @@ describe('service.github', function()
     it('percent encodes the template name in the path', function()
       respond_with(true, { status = 200, body = { source = 'build/' }, raw = '{}' })
 
-      github.get_gitignore_template('token', 'C++', function() end)
+      github.get_gitignore_template('C++', function() end)
 
       assert.are.equal('https://api.github.com/gitignore/templates/C%2B%2B', captured_request.url)
     end)
@@ -283,7 +279,7 @@ describe('service.github', function()
       respond_with(true, { status = 404, body = { message = 'Not Found' }, raw = '{}' })
 
       local fetch_ok, result
-      github.get_gitignore_template('token', 'C++', function(value_ok, value)
+      github.get_gitignore_template('C++', function(value_ok, value)
         fetch_ok, result = value_ok, value
       end)
 
@@ -312,7 +308,7 @@ describe('service.github', function()
       respond_with_pages({ { { id = 1 }, { id = 2 } } })
 
       local result
-      github.get_all('token', 'repos/acme/thing/issues', 'list', function(_, value)
+      github.get_all('repos/acme/thing/issues', 'list', function(_, value)
         result = value
       end)
 
@@ -330,7 +326,7 @@ describe('service.github', function()
       local requests = respond_with_pages({ full, { { id = 101 } } })
 
       local result
-      github.get_all('token', 'repos/acme/thing/issues', 'list', function(_, value)
+      github.get_all('repos/acme/thing/issues', 'list', function(_, value)
         result = value
       end)
 
@@ -341,7 +337,7 @@ describe('service.github', function()
     it('appends the page parameters with & when the path already has a query', function()
       respond_with_pages({ {} })
 
-      github.get_all('token', 'repos/acme/thing/issues?state=open', 'list', function() end)
+      github.get_all('repos/acme/thing/issues?state=open', 'list', function() end)
 
       assert.is_truthy(captured_request.url:find('state=open&per_page=100&page=1', 1, true))
     end)
@@ -349,7 +345,7 @@ describe('service.github', function()
     it('appends them with ? when the path has no query', function()
       respond_with_pages({ {} })
 
-      github.get_all('token', 'repos/acme/thing/issues', 'list', function() end)
+      github.get_all('repos/acme/thing/issues', 'list', function() end)
 
       assert.is_truthy(captured_request.url:find('issues?per_page=100&page=1', 1, true))
     end)
@@ -360,7 +356,7 @@ describe('service.github', function()
       respond_with(true, { status = 200, body = { message = 'Not Found' }, raw = '{}' })
 
       local list_ok, result
-      github.get_all('token', 'repos/acme/thing/issues', 'list', function(value_ok, value)
+      github.get_all('repos/acme/thing/issues', 'list', function(value_ok, value)
         list_ok, result = value_ok, value
       end)
 
@@ -372,7 +368,7 @@ describe('service.github', function()
       respond_with(true, { status = 200, body = {}, raw = '[]' })
 
       local list_ok, result
-      github.get_all('token', 'repos/acme/thing/issues', 'list', function(value_ok, value)
+      github.get_all('repos/acme/thing/issues', 'list', function(value_ok, value)
         list_ok, result = value_ok, value
       end)
 
@@ -384,7 +380,7 @@ describe('service.github', function()
       respond_with(false, { message = 'curl exited with code 6' })
 
       local list_ok, result
-      github.get_all('token', 'repos/acme/thing/issues', 'list', function(value_ok, value)
+      github.get_all('repos/acme/thing/issues', 'list', function(value_ok, value)
         list_ok, result = value_ok, value
       end)
 
@@ -400,10 +396,9 @@ describe('service.github', function()
     it('reads the issues comments endpoint for either kind', function()
       respond_with(true, { status = 200, body = {}, raw = '[]' })
 
-      github.list_comments('token', 'acme', 'thing', 9, function() end)
+      github.list_comments('acme', 'thing', 9, function() end)
 
       assert.is_truthy(captured_request.url:find('repos/acme/thing/issues/9/comments', 1, true))
-      assert.are.equal('token', captured_request.token)
     end)
   end)
 
@@ -411,7 +406,7 @@ describe('service.github', function()
     it('posts the title, body, head and base', function()
       respond_with(true, { status = 201, body = { number = 3 }, raw = '{}' })
 
-      github.create_pull_request('token', 'acme', 'thing', {
+      github.create_pull_request('acme', 'thing', {
         title = 'Add it',
         body = 'Why.',
         head = 'feature',
@@ -428,7 +423,7 @@ describe('service.github', function()
     it('PUTs the merge method to the merge endpoint', function()
       respond_with(true, { status = 200, body = { merged = true }, raw = '{}' })
 
-      github.merge_pull_request('token', 'acme', 'thing', 4, 'squash', function() end)
+      github.merge_pull_request('acme', 'thing', 4, 'squash', function() end)
 
       assert.are.equal('PUT', captured_request.method)
       assert.are.equal('https://api.github.com/repos/acme/thing/pulls/4/merge', captured_request.url)
@@ -439,7 +434,7 @@ describe('service.github', function()
       respond_with(true, { status = 405, body = { message = 'Pull Request is not mergeable' }, raw = '{}' })
 
       local merged_ok, result
-      github.merge_pull_request('token', 'acme', 'thing', 4, 'merge', function(value_ok, value)
+      github.merge_pull_request('acme', 'thing', 4, 'merge', function(value_ok, value)
         merged_ok, result = value_ok, value
       end)
 
@@ -452,7 +447,7 @@ describe('service.github', function()
     it('requests the given state from the pulls endpoint', function()
       respond_with(true, { status = 200, body = {}, raw = '[]' })
 
-      github.list_pull_requests('token', 'acme', 'thing', 'all', function() end)
+      github.list_pull_requests('acme', 'thing', 'all', function() end)
 
       assert.is_truthy(captured_request.url:find('repos/acme/thing/pulls', 1, true))
       assert.is_truthy(captured_request.url:find('state=all', 1, true))
@@ -465,17 +460,16 @@ describe('service.github', function()
     it('reads the single pull request endpoint', function()
       respond_with(true, { status = 200, body = { number = 12 }, raw = '{}' })
 
-      github.get_pull_request('token', 'acme', 'thing', 12, function() end)
+      github.get_pull_request('acme', 'thing', 12, function() end)
 
       assert.are.equal('https://api.github.com/repos/acme/thing/pulls/12', captured_request.url)
-      assert.are.equal('token', captured_request.token)
     end)
 
     it('reports the GitHub reason when the pull request cannot be read', function()
       respond_with(true, { status = 404, body = { message = 'Not Found' }, raw = '{}' })
 
       local read_ok, result
-      github.get_pull_request('token', 'acme', 'thing', 12, function(value_ok, value)
+      github.get_pull_request('acme', 'thing', 12, function(value_ok, value)
         read_ok, result = value_ok, value
       end)
 
@@ -500,7 +494,7 @@ describe('service.github', function()
       respond_with(true, { status = 200, raw = vim.json.encode(body), body = body })
 
       local result
-      github.list_issues('token', 'acme', 'thing', 'open', function(_, value)
+      github.list_issues('acme', 'thing', 'open', function(_, value)
         result = value
       end)
 
@@ -512,7 +506,7 @@ describe('service.github', function()
     it('requests the given state and pages the results', function()
       respond_with(true, { status = 200, body = {}, raw = '[]' })
 
-      github.list_issues('token', 'acme', 'thing', 'closed', function() end)
+      github.list_issues('acme', 'thing', 'closed', function() end)
 
       assert.is_truthy(captured_request.url:find('state=closed', 1, true))
       assert.is_truthy(captured_request.url:find('repos/acme/thing/issues', 1, true))
@@ -523,7 +517,7 @@ describe('service.github', function()
       respond_with(true, { status = 404, body = { message = 'Not Found' }, raw = '{}' })
 
       local list_ok, result
-      github.list_issues('token', 'acme', 'thing', 'open', function(value_ok, value)
+      github.list_issues('acme', 'thing', 'open', function(value_ok, value)
         list_ok, result = value_ok, value
       end)
 
@@ -540,7 +534,7 @@ describe('service.github', function()
       respond_with(true, { status = 201, body = { number = 5, html_url = 'https://github.com/acme/thing/issues/5' }, raw = '{}' })
 
       local created_ok
-      github.create_issue('token', 'acme', 'thing', { title = 'Fix it', body = 'Please.' }, function(value_ok)
+      github.create_issue('acme', 'thing', { title = 'Fix it', body = 'Please.' }, function(value_ok)
         created_ok = value_ok
       end)
 
@@ -557,7 +551,7 @@ describe('service.github', function()
       respond_with(true, { status = 201, body = { title = 'Fix it' }, raw = '{}' })
 
       local created_ok, result
-      github.create_issue('token', 'acme', 'thing', { title = 'Fix it', body = '' }, function(value_ok, value)
+      github.create_issue('acme', 'thing', { title = 'Fix it', body = '' }, function(value_ok, value)
         created_ok, result = value_ok, value
       end)
 
@@ -570,7 +564,7 @@ describe('service.github', function()
     it('patches the state', function()
       respond_with(true, { status = 200, body = {}, raw = '{}' })
 
-      github.set_issue_state('token', 'acme', 'thing', 7, 'closed', function() end)
+      github.set_issue_state('acme', 'thing', 7, 'closed', function() end)
 
       assert.are.equal('PATCH', captured_request.method)
       assert.are.equal('https://api.github.com/repos/acme/thing/issues/7', captured_request.url)
@@ -584,7 +578,7 @@ describe('service.github', function()
     it('posts to the issues comments endpoint', function()
       respond_with(true, { status = 201, body = {}, raw = '{}' })
 
-      github.create_comment('token', 'acme', 'thing', 9, 'Looks good.', function() end)
+      github.create_comment('acme', 'thing', 9, 'Looks good.', function() end)
 
       assert.are.equal('POST', captured_request.method)
       assert.are.equal('https://api.github.com/repos/acme/thing/issues/9/comments', captured_request.url)

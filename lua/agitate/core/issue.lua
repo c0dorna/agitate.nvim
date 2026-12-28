@@ -27,25 +27,20 @@ local list = require('agitate.ui.list')
 local document = require('agitate.ui.document')
 local parse_args = require('agitate.parse_args')
 
----Resolves the repository and token every issue command needs.
+---Resolves the repository every issue command needs.
 ---
 ---Defaults to the checkout the user is sitting in, so the common case needs no
 ---arguments at all.
 ---@param parameters table<string, string> Parsed arguments
----@return table|nil context `{ token, owner, repository }`
+---@return table|nil context `{ owner, repository }`
 ---@return string|nil reason Why it could not be resolved
 local function context(parameters, callback)
   local options = require('agitate.config').options
-  local token = options.github_access_token
-
-  if not token then
-    return callback(nil, 'undefined GitHub access token')
-  end
 
   -- Nothing to learn from the remote when both are named, and reading it
   -- anyway runs git outside a checkout for no answer.
   if parameters['-u'] and parameters['-r'] then
-    return callback({ token = token, owner = parameters['-u'], repository = parameters['-r'] })
+    return callback({ owner = parameters['-u'], repository = parameters['-r'] })
   end
 
   util.origin_repository(function(origin_owner, origin_repository)
@@ -59,7 +54,7 @@ local function context(parameters, callback)
       )
     end
 
-    callback({ token = token, owner = owner, repository = repository })
+    callback({ owner = owner, repository = repository })
   end)
 end
 
@@ -121,12 +116,12 @@ end
 ---@param resolved table The context
 ---@param number number
 local function view(resolved, number)
-  github.get_issue(resolved.token, resolved.owner, resolved.repository, number, function(issue_ok, issue)
+  github.get_issue(resolved.owner, resolved.repository, number, function(issue_ok, issue)
     if not issue_ok then
       return agitate_error.throw(issue)
     end
 
-    github.list_comments(resolved.token, resolved.owner, resolved.repository, number, function(comments_ok, comments)
+    github.list_comments(resolved.owner, resolved.repository, number, function(comments_ok, comments)
       -- The issue itself is worth showing even if the comments could not be
       -- fetched, so a failure here degrades rather than aborts.
       document.open(
@@ -157,7 +152,7 @@ function M.Create(optional_parameters)
         'Write the buffer to submit, `:q!` to abandon.',
       },
     }, function(title, body, finish)
-      github.create_issue(resolved.token, resolved.owner, resolved.repository, { title = title, body = body }, function(created_ok, issue)
+      github.create_issue(resolved.owner, resolved.repository, { title = title, body = body }, function(created_ok, issue)
         finish(created_ok)
 
         if not created_ok then
@@ -181,7 +176,7 @@ function M.List(optional_parameters)
       return agitate_error.throw('core.issue.List -- Error: `-s` expects `open`, `closed` or `all`, got `' .. state .. '`')
     end
 
-    github.list_issues(resolved.token, resolved.owner, resolved.repository, state, function(list_ok, issues)
+    github.list_issues(resolved.owner, resolved.repository, state, function(list_ok, issues)
       if not list_ok then
         return agitate_error.throw(issues)
       end
@@ -244,7 +239,7 @@ function M._comment(resolved, number)
       'Write the buffer to submit, `:q!` to abandon.',
     },
   }, function(_, text, finish)
-    github.create_comment(resolved.token, resolved.owner, resolved.repository, number, text, function(commented_ok, comment)
+    github.create_comment(resolved.owner, resolved.repository, number, text, function(commented_ok, comment)
       finish(commented_ok)
 
       if not commented_ok then
@@ -260,7 +255,7 @@ end
 ---@param resolved table
 ---@param number number
 function M._close(resolved, number)
-  github.set_issue_state(resolved.token, resolved.owner, resolved.repository, number, 'closed', function(closed_ok, issue)
+  github.set_issue_state(resolved.owner, resolved.repository, number, 'closed', function(closed_ok, issue)
     if not closed_ok then
       return agitate_error.throw(issue)
     end
@@ -303,7 +298,7 @@ function M.Reopen(optional_parameters)
       return
     end
 
-    github.set_issue_state(resolved.token, resolved.owner, resolved.repository, number, 'open', function(opened_ok, issue)
+    github.set_issue_state(resolved.owner, resolved.repository, number, 'open', function(opened_ok, issue)
       if not opened_ok then
         return agitate_error.throw(issue)
       end

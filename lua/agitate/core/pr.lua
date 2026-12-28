@@ -73,22 +73,17 @@ local BLOCKED_STATES = {
   draft = 'it is still a draft',
 }
 
----Resolves the repository and token every pull request command needs.
+---Resolves the repository every pull request command needs.
 ---@param parameters table<string, string>
 ---@return table|nil context
 ---@return string|nil reason
 local function context(parameters, callback)
   local options = require('agitate.config').options
-  local token = options.github_access_token
-
-  if not token then
-    return callback(nil, 'undefined GitHub access token')
-  end
 
   -- Nothing to learn from the remote when both are named, and reading it
   -- anyway runs git outside a checkout for no answer.
   if parameters['-u'] and parameters['-r'] then
-    return callback({ token = token, owner = parameters['-u'], repository = parameters['-r'] })
+    return callback({ owner = parameters['-u'], repository = parameters['-r'] })
   end
 
   util.origin_repository(function(origin_owner, origin_repository)
@@ -102,7 +97,7 @@ local function context(parameters, callback)
       )
     end
 
-    callback({ token = token, owner = owner, repository = repository })
+    callback({ owner = owner, repository = repository })
   end)
 end
 
@@ -230,12 +225,12 @@ end
 ---@param resolved table
 ---@param number number
 local function view(resolved, number)
-  github.get_pull_request(resolved.token, resolved.owner, resolved.repository, number, function(pull_ok, pull)
+  github.get_pull_request(resolved.owner, resolved.repository, number, function(pull_ok, pull)
     if not pull_ok then
       return agitate_error.throw(pull)
     end
 
-    github.list_comments(resolved.token, resolved.owner, resolved.repository, number, function(comments_ok, comments)
+    github.list_comments(resolved.owner, resolved.repository, number, function(comments_ok, comments)
       document.open(
         'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/' .. number,
         document.render(pull, comments_ok and comments or nil, {
@@ -307,7 +302,7 @@ function M._create(resolved, parameters, head)
           'Write the buffer to submit, `:q!` to abandon.',
         },
       }, function(title, body, finish)
-        github.create_pull_request(resolved.token, resolved.owner, resolved.repository, {
+        github.create_pull_request(resolved.owner, resolved.repository, {
           title = title,
           body = body,
           head = head,
@@ -336,7 +331,7 @@ function M._create(resolved, parameters, head)
 
     -- The default branch is a property of the repository, not something to
     -- guess at. `main` and `master` are both still common.
-    github.get_repository(resolved.token, resolved.owner, resolved.repository, function(repository_ok, repository)
+    github.get_repository(resolved.owner, resolved.repository, function(repository_ok, repository)
       if not repository_ok then
         return agitate_error.throw(repository)
       end
@@ -368,7 +363,7 @@ function M.List(optional_parameters)
       return agitate_error.throw('core.pr.List -- Error: `-s` expects `open`, `closed` or `all`, got `' .. state .. '`')
     end
 
-    github.list_pull_requests(resolved.token, resolved.owner, resolved.repository, state, function(list_ok, pulls)
+    github.list_pull_requests(resolved.owner, resolved.repository, state, function(list_ok, pulls)
       if not list_ok then
         return agitate_error.throw(pulls)
       end
@@ -429,7 +424,7 @@ function M._comment(resolved, number)
       'Write the buffer to submit, `:q!` to abandon.',
     },
   }, function(_, text, finish)
-    github.create_comment(resolved.token, resolved.owner, resolved.repository, number, text, function(commented_ok, comment)
+    github.create_comment(resolved.owner, resolved.repository, number, text, function(commented_ok, comment)
       finish(commented_ok)
 
       if not commented_ok then
@@ -450,7 +445,7 @@ end
 ---@param number number
 ---@param method string
 function M._merge(resolved, number, method)
-  github.get_pull_request(resolved.token, resolved.owner, resolved.repository, number, function(pull_ok, pull)
+  github.get_pull_request(resolved.owner, resolved.repository, number, function(pull_ok, pull)
     if not pull_ok then
       return agitate_error.throw(pull)
     end
@@ -482,7 +477,7 @@ function M._merge(resolved, number, method)
       return vim.notify('Merge cancelled.', vim.log.levels.INFO)
     end
 
-    github.merge_pull_request(resolved.token, resolved.owner, resolved.repository, number, method, function(merged_ok, result)
+    github.merge_pull_request(resolved.owner, resolved.repository, number, method, function(merged_ok, result)
       if not merged_ok then
         return agitate_error.throw(result)
       end
@@ -534,7 +529,7 @@ end
 ---@param number number
 ---@param state string `closed` or `open`
 local function set_state(resolved, number, state)
-  github.set_pull_request_state(resolved.token, resolved.owner, resolved.repository, number, state, function(state_ok, pull)
+  github.set_pull_request_state(resolved.owner, resolved.repository, number, state, function(state_ok, pull)
     if not state_ok then
       return agitate_error.throw(pull)
     end
@@ -595,7 +590,7 @@ function M._review(resolved, number, event, body, finish)
   --
   -- A failed read is a refusal, not a warning. Submitting an approval without
   -- knowing what is being approved is the thing this exists to prevent.
-  github.get_pull_request(resolved.token, resolved.owner, resolved.repository, number, function(read_ok, pull)
+  github.get_pull_request(resolved.owner, resolved.repository, number, function(read_ok, pull)
     if not read_ok then
       if finish then
         finish(false)
@@ -606,29 +601,22 @@ function M._review(resolved, number, event, body, finish)
 
     local commit = (pull.head or {}).sha
 
-    github.create_review(
-      resolved.token,
-      resolved.owner,
-      resolved.repository,
-      number,
-      { event = event, body = body, commit_id = commit },
-      function(review_ok, review)
-        if finish then
-          finish(review_ok)
-        end
-
-        if not review_ok then
-          return agitate_error.throw(review)
-        end
-
-        -- The commit comes back from the response where GitHub reports it, so
-        -- the notification names what the review actually landed on rather
-        -- than what was asked for.
-        local landed = review.commit_id or commit
-
-        vim.notify(REVIEW_SUBMITTED[event] .. ' #' .. number .. (landed and ' at ' .. landed:sub(1, 7) or '') .. '.', vim.log.levels.INFO)
+    github.create_review(resolved.owner, resolved.repository, number, { event = event, body = body, commit_id = commit }, function(review_ok, review)
+      if finish then
+        finish(review_ok)
       end
-    )
+
+      if not review_ok then
+        return agitate_error.throw(review)
+      end
+
+      -- The commit comes back from the response where GitHub reports it, so
+      -- the notification names what the review actually landed on rather
+      -- than what was asked for.
+      local landed = review.commit_id or commit
+
+      vim.notify(REVIEW_SUBMITTED[event] .. ' #' .. number .. (landed and ' at ' .. landed:sub(1, 7) or '') .. '.', vim.log.levels.INFO)
+    end)
   end)
 end
 

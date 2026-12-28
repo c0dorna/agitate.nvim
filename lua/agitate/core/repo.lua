@@ -61,13 +61,11 @@ function M.Create(optional_parameters)
   local github_username = parameters['-u'] or options.github_username
   local is_private = visibility == 'private'
 
-  local github_access_token = options.github_access_token
-
-  if not github_username or not github_access_token then
-    return agitate_error.throw('core.repo.Create -- Error: undefined GitHub username or access token')
+  if not github_username then
+    return agitate_error.throw('core.repo.Create -- Error: undefined GitHub username')
   end
 
-  github.is_organization(github_access_token, github_username, function(lookup_ok, result)
+  github.is_organization(github_username, function(lookup_ok, result)
     if not lookup_ok then
       return agitate_error.throw(result)
     end
@@ -87,7 +85,7 @@ function M.Create(optional_parameters)
       vim.log.levels.INFO
     )
 
-    github.create_repository(github_access_token, {
+    github.create_repository({
       name = repository_name,
       is_private = is_private,
       path = is_org and ('orgs/' .. github_username) or 'user',
@@ -274,7 +272,6 @@ end
 ---@param repository_name string
 ---@param visibility string `public` or `private`
 function M._set_visibility(owner, repository_name, visibility)
-  local options = require('agitate.config').options
   local is_private = visibility == 'private'
 
   -- Going public exposes the repository and anything in its history to
@@ -293,13 +290,7 @@ function M._set_visibility(owner, repository_name, visibility)
     end
   end
 
-  local github_access_token = options.github_access_token
-
-  if not github_access_token then
-    return agitate_error.throw('core.repo.Visibility -- Error: undefined GitHub access token')
-  end
-
-  github.set_repository_visibility(github_access_token, owner, repository_name, is_private, function(changed_ok, result)
+  github.set_repository_visibility(owner, repository_name, is_private, function(changed_ok, result)
     if not changed_ok then
       return agitate_error.throw(result)
     end
