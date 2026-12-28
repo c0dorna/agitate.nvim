@@ -449,4 +449,59 @@ function M.Merge(optional_parameters)
   end)
 end
 
+---Sets the state of a pull request, given an already resolved context.
+---
+---Reports the state GitHub answered with rather than the one that was asked
+---for. Closing an already closed pull request answers 200 and changes nothing,
+---and "Closed #7" would then claim an action that never happened.
+---@param resolved table
+---@param number number
+---@param state string `closed` or `open`
+local function set_state(resolved, number, state)
+  github.set_pull_request_state(resolved.token, resolved.owner, resolved.repository, number, state, function(state_ok, pull)
+    if not state_ok then
+      return agitate_error.throw(pull)
+    end
+
+    vim.notify('#' .. number .. ' is now ' .. (pull.state or state) .. '.', vim.log.levels.INFO)
+  end)
+end
+
+---Closes a pull request, given an already resolved context.
+---
+---Separate from `Close` so the list buffer can act on the entry under the
+---cursor without going back through argument parsing, as `core.issue` does.
+---@param resolved table
+---@param number number
+function M._close(resolved, number)
+  set_state(resolved, number, 'closed')
+end
+
+---Close a pull request
+---
+---No confirmation: closing is reversible and `Reopen` exists, so this is the
+---same call the confirmation policy already makes for issues.
+---@param optional_parameters? string[] `-n` number, `-u` owner, `-r` repository.
+function M.Close(optional_parameters)
+  prepare({ '-n', '-u', '-r' }, optional_parameters, 'core.pr.Close', function(resolved, parameters)
+    local number = pull_number(parameters['-n'], 'core.pr.Close')
+
+    if number then
+      M._close(resolved, number)
+    end
+  end)
+end
+
+---Reopen a closed pull request
+---@param optional_parameters? string[] `-n` number, `-u` owner, `-r` repository.
+function M.Reopen(optional_parameters)
+  prepare({ '-n', '-u', '-r' }, optional_parameters, 'core.pr.Reopen', function(resolved, parameters)
+    local number = pull_number(parameters['-n'], 'core.pr.Reopen')
+
+    if number then
+      set_state(resolved, number, 'open')
+    end
+  end)
+end
+
 return M

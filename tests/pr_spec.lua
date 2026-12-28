@@ -163,3 +163,56 @@ describe('core.pr submission', function()
     end)
   end
 end)
+
+describe('core.pr state', function()
+  local http = require('agitate.service.http')
+  local core = require('agitate.core.pr')
+  local original_request, original_notify, original_options
+  local captured, notified, response
+
+  before_each(function()
+    original_request, original_notify = http.request, vim.notify
+    original_options = require('agitate.config').options
+    require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
+
+    captured, notified = nil, ''
+    response = { status = 200, body = { number = 7, state = 'closed' }, raw = '{}' }
+
+    vim.notify = function(message)
+      notified = notified .. tostring(message)
+    end
+
+    http.request = function(request, callback)
+      captured = request
+      callback(true, response)
+    end
+  end)
+
+  after_each(function()
+    http.request, vim.notify = original_request, original_notify
+    require('agitate.config').options = original_options
+  end)
+
+  it('closes a pull request through the pulls endpoint', function()
+    core.Close({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal('PATCH', captured.method)
+    assert.is_truthy(captured.url:find('repos/acme/agitate/pulls/7', 1, true))
+    assert.are.same({ state = 'closed' }, captured.body)
+  end)
+
+  it("reports GitHub's reason when a merged pull request cannot be reopened", function()
+    response = { status = 422, body = { message = 'Unprocessable Entity' }, raw = '{}' }
+
+    core.Reopen({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('Unprocessable Entity', 1, true))
+  end)
+
+  it('reports the state GitHub returned rather than asserting the action', function()
+    core.Close({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('#7', 1, true))
+    assert.is_truthy(notified:find('closed', 1, true))
+  end)
+end)

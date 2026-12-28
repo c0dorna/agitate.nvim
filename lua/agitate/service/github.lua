@@ -488,4 +488,24 @@ function M.set_issue_state(access_token, owner, repository, number, state, callb
   }, (state == 'closed' and 'close' or 'reopen') .. ' issue #' .. number, 200, callback)
 end
 
+---Opens or closes a pull request.
+---
+---Separate from `set_issue_state` despite the identical body. The issues
+---endpoint does accept a pull request number, but it answers with the issue
+---representation, which carries no `state_reason` for a merge and no `merged`
+---flag, so a caller reading the result back cannot tell what it acted on.
+---@param access_token string
+---@param owner string
+---@param repository string
+---@param number number The pull request number
+---@param state string `closed` or `open`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.set_pull_request_state(access_token, owner, repository, number, state, callback)
+  M.call(access_token, {
+    path = 'repos/' .. owner .. '/' .. repository .. '/pulls/' .. number,
+    method = 'PATCH',
+    body = { state = state },
+  }, (state == 'closed' and 'close' or 'reopen') .. ' pull request #' .. number, 200, callback)
+end
+
 return M

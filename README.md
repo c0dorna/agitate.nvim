@@ -143,6 +143,12 @@ anywhere below.
   Refuses when GitHub reports the pull request as unmergeable, and asks for
   confirmation before merging.
 
+- `:AgitatePrClose` / `:AgitatePrReopen` - Close or reopen a pull request.
+  Takes `-n`.  
+  Neither asks for confirmation, since both are reversible. The notification
+  reports the state GitHub came back with, so closing something already closed
+  says so.
+
 #### Issue
 
 Every issue command works out the repository from the `origin` remote, so
