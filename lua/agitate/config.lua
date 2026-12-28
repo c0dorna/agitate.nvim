@@ -17,6 +17,7 @@ end
 local defaults = {
   github_username = nil,
   github_access_token = nil,
+  github_access_token_cmd = nil,
   repo = {
     init = {
       show_status = false,

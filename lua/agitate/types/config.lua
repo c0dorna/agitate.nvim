@@ -1,6 +1,7 @@
 ---@class Config
 ---@field github_username? string|nil Your GitHub profile's username
 ---@field github_access_token? string|nil Your GitHub profile's PAT (Personal Access Token)
+---@field github_access_token_cmd? string|string[]|nil A command that prints your PAT, so it need not be written down
 ---@field repo? RepositoryConfig Options related to the `repository` context
 ---@field file? FileConfig Options related to the `file` context
 

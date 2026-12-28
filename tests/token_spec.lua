@@ -1,0 +1,272 @@
+describe('service.token', function()
+  local token = require('agitate.service.token')
+  local config = require('agitate.config')
+
+  ---Runs an asynchronous call and waits for its callback.
+  ---
+  ---Resolution settles on the main loop, so the value is not there when the
+  ---call returns even though the stubbed `vim.system` finishes at once.
+  local function settled(fn)
+    local result = nil
+
+    fn(function(...)
+      result = { ... }
+    end)
+
+    vim.wait(2000, function()
+      return result ~= nil
+    end)
+
+    return unpack(result or {})
+  end
+
+  describe('_argv', function()
+    it('takes a table command as the argument vector it is', function()
+      assert.are.same({ 'pass', 'show', 'gh' }, token._argv({ 'pass', 'show', 'gh' }))
+    end)
+
+    it('runs a string command through a shell, so a pipeline works', function()
+      assert.are.same({ 'sh', '-c', 'pass show gh | head -1' }, token._argv('pass show gh | head -1'))
+    end)
+  end)
+
+  describe('resolve', function()
+    local original_system, original_executable, original_options
+    local spawned, on_exit, hold
+
+    before_each(function()
+      original_system, original_executable = vim.system, vim.fn.executable
+      spawned, on_exit, hold = {}, nil, false
+
+      vim.fn.executable = function()
+        return 1
+      end
+
+      vim.system = function(argv, _, callback)
+        spawned[#spawned + 1] = argv
+        on_exit = callback
+
+        if not hold then
+          callback({ code = 0, stdout = 'ghp_fromcommand\n', stderr = '' })
+        end
+
+        return { kill = function() end }
+      end
+
+      token.invalidate()
+      original_options = config.options
+      config.options = vim.tbl_deep_extend('force', {}, original_options)
+      config.options.github_access_token, config.options.github_access_token_cmd, config.options.github_username = nil, nil, nil
+    end)
+
+    after_each(function()
+      vim.system, vim.fn.executable = original_system, original_executable
+      config.options = original_options
+      token.invalidate()
+    end)
+
+    it('prefers an explicit token in the config', function()
+      config.options.github_access_token = 'ghp_fromconfig'
+
+      local value, source = settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal('ghp_fromconfig', value)
+      assert.are.equal('config', source)
+      assert.are.equal(0, #spawned)
+    end)
+
+    it('runs the configured command and trims its output', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      local value, source = settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal('ghp_fromcommand', value)
+      assert.are.equal('command', source)
+      assert.are.same({ 'pass', 'show', 'gh' }, spawned[1])
+    end)
+
+    it('falls through to gh when the command exits non zero', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      vim.system = function(argv, _, callback)
+        spawned[#spawned + 1] = argv
+        callback(argv[1] == 'pass' and { code = 1, stdout = '', stderr = 'no such entry' } or { code = 0, stdout = 'ghp_fromgh\n', stderr = '' })
+        return { kill = function() end }
+      end
+
+      local value, source = settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal('ghp_fromgh', value)
+      assert.are.equal('gh', source)
+      assert.are.same({ 'gh', 'auth', 'token' }, spawned[2])
+    end)
+
+    it('falls through to gh when the command prints nothing', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      vim.system = function(argv, _, callback)
+        spawned[#spawned + 1] = argv
+        callback(argv[1] == 'pass' and { code = 0, stdout = '\n', stderr = '' } or { code = 0, stdout = 'ghp_fromgh', stderr = '' })
+        return { kill = function() end }
+      end
+
+      local value, source = settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal('ghp_fromgh', value)
+      assert.are.equal('gh', source)
+    end)
+
+    it('resolves to nothing when gh is not on PATH', function()
+      vim.fn.executable = function()
+        return 0
+      end
+
+      local settled_at_all = false
+      local value, source = settled(function(done)
+        token.resolve(function(resolved, from)
+          settled_at_all = true
+          done(resolved, from)
+        end)
+      end)
+
+      assert.is_true(settled_at_all)
+      assert.is_nil(value)
+      assert.is_nil(source)
+      assert.are.equal(0, #spawned)
+    end)
+
+    it('caches the resolved token for the session', function()
+      settled(function(done)
+        token.resolve(done)
+      end)
+      settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal(1, #spawned)
+    end)
+
+    it('caches the absence of a token, so a password manager is not asked twice', function()
+      vim.fn.executable = function()
+        return 0
+      end
+
+      settled(function(done)
+        token.resolve(done)
+      end)
+      config.options.github_access_token = 'ghp_late'
+
+      local value = settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.is_nil(value)
+    end)
+
+    it('runs the command once when two resolutions race, and answers both', function()
+      hold = true
+
+      local answers = {}
+      token.resolve(function(resolved)
+        answers[#answers + 1] = resolved
+      end)
+      token.resolve(function(resolved)
+        answers[#answers + 1] = resolved
+      end)
+
+      assert.are.equal(1, #spawned)
+
+      on_exit({ code = 0, stdout = 'ghp_raced\n', stderr = '' })
+
+      vim.wait(2000, function()
+        return #answers == 2
+      end)
+
+      assert.are.same({ 'ghp_raced', 'ghp_raced' }, answers)
+    end)
+
+    it('re-resolves after invalidate', function()
+      settled(function(done)
+        token.resolve(done)
+      end)
+      token.invalidate()
+      settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal(2, #spawned)
+    end)
+  end)
+
+  describe('username', function()
+    local original_system, original_executable, original_options
+    local spawned
+
+    before_each(function()
+      original_system, original_executable = vim.system, vim.fn.executable
+      spawned = {}
+
+      vim.fn.executable = function()
+        return 1
+      end
+
+      vim.system = function(argv, _, callback)
+        spawned[#spawned + 1] = argv
+        callback({ code = 0, stdout = 'octocat\n', stderr = '' })
+        return { kill = function() end }
+      end
+
+      token.invalidate()
+      original_options = config.options
+      config.options = vim.tbl_deep_extend('force', {}, original_options)
+      config.options.github_username = nil
+    end)
+
+    after_each(function()
+      vim.system, vim.fn.executable = original_system, original_executable
+      config.options = original_options
+      token.invalidate()
+    end)
+
+    it('prefers the configured username', function()
+      config.options.github_username = 'configured'
+
+      local value, source = settled(function(done)
+        token.username(done)
+      end)
+
+      assert.are.equal('configured', value)
+      assert.are.equal('config', source)
+      assert.are.equal(0, #spawned)
+    end)
+
+    it('reads the login from gh when the config has none', function()
+      local value, source = settled(function(done)
+        token.username(done)
+      end)
+
+      assert.are.equal('octocat', value)
+      assert.are.equal('gh', source)
+      assert.are.same({ 'gh', 'api', 'user', '--jq', '.login' }, spawned[1])
+    end)
+
+    it('caches the login for the session', function()
+      settled(function(done)
+        token.username(done)
+      end)
+      settled(function(done)
+        token.username(done)
+      end)
+
+      assert.are.equal(1, #spawned)
+    end)
+  end)
+end)
