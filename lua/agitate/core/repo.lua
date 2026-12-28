@@ -108,49 +108,191 @@ function M.Create(optional_parameters)
   end)
 end
 
----Initialize a new repository and push to GitHub
----@param optional_parameters? string[] The value at each index depends on the number of parameters passed:
---- 1 optional_parameter: The name of the repository to create.
---- 2 optional_parameters: The first value is the GitHub username or organization
----    and the second is the name of the repository to create.
----
---- Defaults: [1] GitHub username from config, [2] Current directory name.
+---Initialize the current directory as a repository and push it to GitHub
+---@param optional_parameters? string[] Parameters can be passed in order or explicitly
+---with their corresponding flags:
+---  -r: The name of the repository. Defaults to the current directory name.
+---  -u: The GitHub username or organization. Defaults to the configured username.
 function M.Init(optional_parameters)
   local options = require('agitate.config').options
 
-  local github_repository_name = util.get_directory_name()
-  local github_username = options.github_username
+  local parameters, leftover, incomplete = parse_args({
+    '-r',
+    '-u',
+  }, optional_parameters)
 
-  if optional_parameters then
-    if #optional_parameters == 1 then
-      github_repository_name = optional_parameters[1] or github_repository_name
-    elseif #optional_parameters == 2 then
-      github_username = optional_parameters[1] or github_username
-      github_repository_name = optional_parameters[2] or github_repository_name
-    end
+  if #incomplete > 0 then
+    return agitate_error.throw('core.repo.Init -- Error: missing a value for ' .. table.concat(incomplete, ' '))
   end
 
-  if not github_username or not github_repository_name then
+  if #leftover > 0 then
+    return agitate_error.throw('core.repo.Init -- Error: unrecognised arguments: ' .. table.concat(leftover, ' '))
+  end
+
+  local github_repository_name = parameters['-r'] or util.get_directory_name()
+  local github_username = parameters['-u'] or options.github_username
+
+  -- An empty string passes a nil check but produces an invalid URL and an
+  -- invalid git command, so `-r ""` has to be rejected here rather than
+  -- surfacing later as a confusing failure.
+  if not github_username or github_username == '' or not github_repository_name or github_repository_name == '' then
     return agitate_error.throw('core.repo.Init -- Error: undefined GitHub username or repository name')
   end
 
-  -- Written directly rather than through `execute_command`, which passes a
-  -- string to `vim.fn.systemlist` and therefore to a shell. The repository
-  -- name would otherwise reach a shell command line with a `>>` redirection.
+  -- The option is documented and typed as optional, so an absent value means
+  -- the default rather than a mistake. Only a value that is present and wrong
+  -- is worth refusing.
+  -- `== nil` rather than `or`: only an absent value means the default. `or`
+  -- also swallowed `false`, which is a misconfiguration the check below exists
+  -- to report.
+  local protocol = options.repo.init.remote_protocol
+  if protocol == nil then
+    protocol = 'https'
+  end
+
+  if protocol ~= 'https' and protocol ~= 'ssh' then
+    return agitate_error.throw('core.repo.Init -- Error: `repo.init.remote_protocol` expects `https` or `ssh`, got `' .. tostring(protocol) .. '`')
+  end
+
+  -- Written directly rather than shelled out to `echo ... >> README.md`, which
+  -- ran through a shell with the repository name interpolated unescaped. The
+  -- result is checked, so a readonly directory is reported here rather than
+  -- surfacing as a confusing `git add` failure two steps later.
   if vim.fn.writefile({ '# ' .. github_repository_name }, 'README.md', 'a') ~= 0 then
     return agitate_error.throw('core.repo.Init -- Error: could not write README.md')
   end
-  vim.cmd('G init')
-  vim.cmd('G add README.md')
-  vim.cmd('G commit -m "' .. options.repo.init.first_commit_message .. '"')
-  vim.cmd('G branch -M main')
-  vim.cmd('G remote add origin ' .. util.build_github_html_url(github_username, github_repository_name) .. '.git')
-  vim.cmd('G push -u origin main')
+  -- Run through git directly rather than `:G`. Every one of these
+  -- interpolated a value into an Ex command line: the commit message is user
+  -- configured and a `"` in it broke the quoting, while `|` in any of them is
+  -- an Ex separator that would run the remainder as a second command. An
+  -- argument vector is parsed by neither Ex nor a shell.
+  -- Defaulted rather than passed through: the option is optional, and a nil
+  -- would produce `git commit -m` with no message and a git usage error that
+  -- says nothing about Agitate's configuration.
+  local commit_message = options.repo.init.first_commit_message
+  if type(commit_message) ~= 'string' or commit_message == '' then
+    commit_message = 'first commit'
+  end
+
+  local steps = {
+    { 'init' },
+    { 'add', 'README.md' },
+    { 'commit', '-m', commit_message },
+    { 'branch', '-M', 'main' },
+    { 'remote', 'add', 'origin', util.build_github_remote_url(github_username, github_repository_name, protocol) },
+    { 'push', '-u', 'origin', 'main' },
+  }
+
+  -- Explicitly the working directory, not the buffer's. `Init` initialises the
+  -- directory the user is in, and its README is written relative to `getcwd()`,
+  -- so letting git resolve the buffer's directory instead would split one
+  -- command across two places: README here, `git init` there.
+  local directory = vim.fn.getcwd()
+
+  for _, step in ipairs(steps) do
+    local output, step_ok = util.git(step, directory)
+
+    if not step_ok then
+      return agitate_error.throw('core.repo.Init -- Error: `git ' .. table.concat(step, ' ') .. '` failed.\n' .. table.concat(output, '\n'))
+    end
+  end
 
   -- Open fugitive status window
   if options.repo.init.show_status then
     vim.cmd('G')
   end
+end
+
+---Change the visibility of an existing repository on GitHub
+---@param optional_parameters? string[] Parameters can be passed in order or explicitly
+---with their corresponding flags:
+---  -v: The visibility to set. Either 'public' or 'private'. Required.
+---  -u: The owner. Defaults to the one in the `origin` remote.
+---  -r: The repository name. Defaults to the one in the `origin` remote.
+function M.Visibility(optional_parameters)
+  local options = require('agitate.config').options
+
+  -- Owner before repository: `parse_args` fills positionally in declaration
+  -- order, and GitHub names a repository `owner/repo`, so `public acme agitate`
+  -- has to mean acme's `agitate`, not `agitate`'s `acme`.
+  local parameters, leftover, incomplete = parse_args({
+    '-v',
+    '-u',
+    '-r',
+  }, optional_parameters)
+
+  -- Without this, `-u` with no value silently falls back to the `origin`
+  -- defaults, which is the opposite of what the user asked for.
+  if #incomplete > 0 then
+    return agitate_error.throw('core.repo.Visibility -- Error: missing a value for ' .. table.concat(incomplete, ' '))
+  end
+
+  if #leftover > 0 then
+    return agitate_error.throw('core.repo.Visibility -- Error: unrecognised arguments: ' .. table.concat(leftover, ' '))
+  end
+
+  local visibility = parameters['-v']
+
+  if visibility ~= 'public' and visibility ~= 'private' then
+    return agitate_error.throw('core.repo.Visibility -- Error: `-v` expects `public` or `private`, got `' .. tostring(visibility) .. '`')
+  end
+
+  -- The owner comes from `-u` or from the GitHub `origin` remote, never from
+  -- the configured username. Falling back to the configured account would let
+  -- `-r other-repo` outside a checkout silently target a different owner's
+  -- repository, which is not something a visibility change should guess at.
+  -- Only shell out when something is actually missing. With both `-u` and
+  -- `-r` given there is nothing to learn from the remote, and running git
+  -- anyway is noise outside a checkout.
+  local origin_owner, origin_repository
+
+  if not parameters['-u'] or not parameters['-r'] then
+    origin_owner, origin_repository = util.origin_repository()
+  end
+  local repository_name = parameters['-r'] or origin_repository
+  -- Named `owner` rather than `github_username`: it is the account that owns
+  -- the repository, which is not necessarily the configured one, and reusing
+  -- the other name is what made the unsafe fallback easy to reintroduce.
+  local owner = parameters['-u'] or origin_owner
+
+  if not owner or not repository_name then
+    return agitate_error.throw(
+      'core.repo.Visibility -- Error: could not determine which repository to change.'
+        .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
+    )
+  end
+
+  local is_private = visibility == 'private'
+
+  -- Going public exposes the repository and anything in its history to
+  -- everyone, and it cannot be meaningfully undone once it has been seen,
+  -- forked or indexed. Going private is not a disclosure, so it does not ask.
+  if not is_private then
+    local choice = vim.fn.confirm(
+      'Make `' .. owner .. '/' .. repository_name .. '` public?' .. '\nEverything in it, including its full history, becomes visible to everyone.',
+      '&Make public\n&Cancel',
+      2,
+      'Question'
+    )
+
+    if choice ~= 1 then
+      return vim.notify('Visibility change cancelled.', vim.log.levels.INFO)
+    end
+  end
+
+  local github_access_token = options.github_access_token
+
+  if not github_access_token then
+    return agitate_error.throw('core.repo.Visibility -- Error: undefined GitHub access token')
+  end
+
+  github.set_repository_visibility(github_access_token, owner, repository_name, is_private, function(changed_ok, result)
+    if not changed_ok then
+      return agitate_error.throw(result)
+    end
+
+    vim.notify('`' .. owner .. '/' .. repository_name .. '` is now ' .. visibility .. '.', vim.log.levels.INFO)
+  end)
 end
 
 return M
