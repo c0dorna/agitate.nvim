@@ -170,7 +170,10 @@ when that read fails.
 
 - `:AgitatePrCheckout` - Check a pull request out as a local branch. Takes `-n`,
   `-u` and `-r`, in that order if you pass them positionally.  
-  Fetches `pull/<n>/head`, which works whether or not the head is a fork. The
+  Fetches `refs/pull/<n>/head`, which works whether or not the head is a fork.
+  Only from a clone of the repository the pull request belongs to: `origin` is
+  what answers for that number, so a mismatch is refused rather than fetched.
+  The
   branch is named after the head ref, or `pr-<n>-<ref>` when the head comes from
   a fork, where the bare name can collide. A local branch of that name already
   there is a refusal rather than a force: fetching over it could discard commits

@@ -759,8 +759,16 @@ function M._checkout_branch(number, head, owner, repository)
   end
 
   local full_name = ((head or {}).repo or {}).full_name
+  local branch = full_name == owner .. '/' .. repository and ref or ('pr-' .. number .. '-' .. ref)
 
-  return full_name == owner .. '/' .. repository and ref or ('pr-' .. number .. '-' .. ref)
+  -- A name beginning with `-` would be read as an option by every git command
+  -- it is handed to. git refuses to create such a branch, so this only guards
+  -- against a head ref that arrives looking like one.
+  if branch:sub(1, 1) == '-' then
+    return nil
+  end
+
+  return branch
 end
 
 ---Fetches a pull request's head into a local branch and checks it out.
@@ -781,68 +789,98 @@ function M.Checkout(optional_parameters)
     -- has to land in the repository the fetch wrote to.
     local directory = util.buffer_directory()
 
-    github.get_pull_request(resolved.owner, resolved.repository, number, function(read_ok, pull)
-      if not read_ok then
-        return agitate_error.throw(pull)
+    -- `fetch origin` can only answer for the repository `origin` points at. A
+    -- pull request read from anywhere else would otherwise fetch whatever
+    -- carries that number here, which is a different pull request.
+    util.origin_repository(function(origin_owner, origin_repository)
+      if origin_owner ~= resolved.owner or origin_repository ~= resolved.repository then
+        return agitate_error.throw(
+          'core.pr.Checkout -- Error: `origin` here is '
+            .. (origin_owner and origin_owner .. '/' .. origin_repository or 'not a GitHub remote')
+            .. ', not '
+            .. resolved.owner
+            .. '/'
+            .. resolved.repository
+            .. '. Check it out from a clone of that repository.'
+        )
       end
 
-      local branch = M._checkout_branch(number, pull.head, resolved.owner, resolved.repository)
+      M._checkout(resolved, number, directory)
+    end)
+  end)
+end
 
-      if not branch then
-        return agitate_error.throw('core.pr.Checkout -- Error: GitHub reported no head branch for #' .. number .. '.')
+---Reads the pull request and fetches its head, with the repository settled.
+---@param resolved table `{ owner, repository }`
+---@param number number
+---@param directory string The repository every step runs in
+function M._checkout(resolved, number, directory)
+  github.get_pull_request(resolved.owner, resolved.repository, number, function(read_ok, pull)
+    if not read_ok then
+      return agitate_error.throw(pull)
+    end
+
+    local branch = M._checkout_branch(number, pull.head, resolved.owner, resolved.repository)
+
+    if not branch then
+      return agitate_error.throw('core.pr.Checkout -- Error: GitHub reported no usable head branch for #' .. number .. '.')
+    end
+
+    util.git_async({ 'rev-parse', '--verify', '--quiet', 'refs/heads/' .. branch }, {
+      directory = directory,
+      register = false,
+    }, function(_, exists)
+      -- A refusal rather than a force. `fetch` into an existing branch can
+      -- discard commits that exist nowhere else, and the user can rename or
+      -- delete the branch themselves if that is what they meant.
+      if exists then
+        return agitate_error.throw(
+          'core.pr.Checkout -- Error: `' .. branch .. '` already exists here. Rename or delete it first, then check #' .. number .. ' out again.'
+        )
       end
 
-      util.git_async({ 'rev-parse', '--verify', '--quiet', 'refs/heads/' .. branch }, {
+      -- `pull/N/head` works whether or not the head is a fork, which is why
+      -- it is fetched rather than the head repository.
+      -- Both sides fully qualified, so the ref checked for just above and
+      -- the ref this writes are the same one.
+      util.git_async({ 'fetch', 'origin', 'refs/pull/' .. number .. '/head:refs/heads/' .. branch }, {
         directory = directory,
-        register = false,
-      }, function(_, exists)
-        -- A refusal rather than a force. `fetch` into an existing branch can
-        -- discard commits that exist nowhere else, and the user can rename or
-        -- delete the branch themselves if that is what they meant.
-        if exists then
-          return agitate_error.throw(
-            'core.pr.Checkout -- Error: `' .. branch .. '` already exists here. Rename or delete it first, then check #' .. number .. ' out again.'
-          )
-        end
-
-        -- `pull/N/head` works whether or not the head is a fork, which is why
-        -- it is fetched rather than the head repository.
-        util.git_async({ 'fetch', 'origin', 'pull/' .. number .. '/head:' .. branch }, {
-          directory = directory,
-          label = 'fetch pull/' .. number .. '/head',
-          progress = true,
-        }, function(fetch_output, fetch_ok, fetch_cancelled)
-          if not fetch_ok then
-            if fetch_cancelled then
-              return vim.notify('Cancelled. #' .. number .. ' was not fetched.', vim.log.levels.INFO)
-            end
-
-            return agitate_error.throw('core.pr.Checkout -- Error: could not fetch #' .. number .. '.\n' .. table.concat(fetch_output, '\n'))
+        label = 'fetch pull/' .. number .. '/head',
+        progress = true,
+      }, function(fetch_output, fetch_ok, fetch_cancelled)
+        if not fetch_ok then
+          if fetch_cancelled then
+            return vim.notify('Cancelled. #' .. number .. ' was not fetched.', vim.log.levels.INFO)
           end
 
-          util.git_async({ 'checkout', '--', branch }, {
-            directory = directory,
-            label = 'checkout ' .. branch,
-          }, function(checkout_output, checkout_ok, checkout_cancelled)
-            if not checkout_ok then
-              if checkout_cancelled then
-                return vim.notify('Cancelled. `' .. branch .. '` was fetched but not checked out.', vim.log.levels.INFO)
-              end
+          return agitate_error.throw('core.pr.Checkout -- Error: could not fetch #' .. number .. '.\n' .. table.concat(fetch_output, '\n'))
+        end
 
-              -- A dirty working tree lands here, which git explains better
-              -- than this could, so its own words are what the user reads.
-              return agitate_error.throw(
-                'core.pr.Checkout -- Error: fetched #'
-                  .. number
-                  .. ' into `'
-                  .. branch
-                  .. '`, but could not check it out.\n'
-                  .. table.concat(checkout_output, '\n')
-              )
+        -- The branch comes before `--`, never after. After `--` git reads
+        -- the name as a path and restores that file from the index, which
+        -- checks out no branch and discards what was uncommitted in it.
+        util.git_async({ 'checkout', branch, '--' }, {
+          directory = directory,
+          label = 'checkout ' .. branch,
+        }, function(checkout_output, checkout_ok, checkout_cancelled)
+          if not checkout_ok then
+            if checkout_cancelled then
+              return vim.notify('Cancelled. `' .. branch .. '` was fetched but not checked out.', vim.log.levels.INFO)
             end
 
-            vim.notify('Checked #' .. number .. ' out as `' .. branch .. '`.', vim.log.levels.INFO)
-          end)
+            -- A dirty working tree lands here, which git explains better
+            -- than this could, so its own words are what the user reads.
+            return agitate_error.throw(
+              'core.pr.Checkout -- Error: fetched #'
+                .. number
+                .. ' into `'
+                .. branch
+                .. '`, but could not check it out.\n'
+                .. table.concat(checkout_output, '\n')
+            )
+          end
+
+          vim.notify('Checked #' .. number .. ' out as `' .. branch .. '`.', vim.log.levels.INFO)
         end)
       end)
     end)
