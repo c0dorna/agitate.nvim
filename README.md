@@ -19,6 +19,7 @@ context and the action. Example:
 
 - **Repo**: Actions that affect the repository as a whole.
 - **Branch**: Actions that affect the branches of the repository.
+- **Pr**: Actions on the pull requests of the repository.
 - **Issue**: Actions on the issues of the repository.
 
 You can easily verify what the commands are and what they do by looking at the
@@ -32,10 +33,64 @@ You can easily verify what the commands are and what they do by looking at the
 
 - `:AgitateRepoInit` - Initializes the current directory as a GitHub
   repository.  
-  Uses the repository name provided as an optional argument **_or_** the current
-  directory as the repository name if no argument is provided.
+  Takes `-r` for the repository name and `-u` for the username or organization,
+  in that order if you pass them positionally. Defaults to the current directory
+  name and the configured username.  
   This command basically does what GitHub tells you to do to contribute to a
-  newly created repository.
+  newly created repository. The `origin` remote it adds uses the protocol set by
+  `repo.init.remote_protocol`.
+
+- `:AgitateRepoVisibility` - Change a repository between public and private.  
+  Takes `-v` for the visibility (`public` or `private`, required), `-u` for the
+  owner and `-r` for the repository, in that order if you pass them
+  positionally, so `public acme agitate` means acme's `agitate`. The repository and owner default to whatever the `origin`
+  remote points at, so inside a checkout you only need the visibility. Outside
+  one, or with a remote that is not GitHub, pass both `-u` and `-r`.  
+  Making a repository public asks for confirmation first.
+
+#### File
+
+- `:AgitateFileGitignore` - Add a `.gitignore` from a GitHub template.  
+  Takes `-t` for the template name. Without it, the available templates are
+  offered for selection.
+
+- `:AgitateFileLicense` - Add a `LICENSE` from a GitHub template.  
+  Takes `-l` for the license key (such as `mit`) and `-a` for the copyright
+  holder. Without `-l` the licenses are offered for selection. The holder
+  defaults to `file.license.author`, then to `github_username`.  
+  The `[year]` and `[fullname]` placeholders GitHub leaves in the template are
+  filled in before the file is written.
+
+- `:AgitateFileFunding` - Add a `.github/FUNDING.yml`.  
+  Takes `-u` for the username, defaulting to the configured one.
+
+All three ask before replacing a file that already exists.
+
+#### Pr
+
+These work out the repository from the `origin` remote, so inside a checkout
+you rarely need to name it. `-u` and `-r` override the owner and repository
+anywhere below.
+
+- `:AgitatePrCreate` - Open a new pull request.  
+  Takes `-H` for the head branch and `-B` for the base, in that order if you
+  pass them positionally. Head defaults to the current branch and base to the
+  repository's default branch.  
+  Opens a scratch buffer: the first line is the title, the rest is the body.
+
+- `:AgitatePrList` - List the pull requests. Takes `-s` for the state.  
+  In the list: `<CR>` views, `o` opens in the browser, `c` comments, `m` merges
+  and `q` quits.
+
+- `:AgitatePrView` - View a pull request and its comments. Takes `-n`.
+
+- `:AgitatePrComment` - Comment on a pull request. Takes `-n`.
+
+- `:AgitatePrMerge` - Merge a pull request.  
+  Takes `-n` and `-m` for the method (`merge`, `squash` or `rebase`,
+  defaulting to `merge`).  
+  Refuses when GitHub reports the pull request as unmergeable, and asks for
+  confirmation before merging.
 
 #### Issue
 
@@ -64,6 +119,16 @@ and repository anywhere below.
 - `:AgitateBranchCreateCheckoutAndPush` - Create a new branch from the current
   one, checkout to it and push it to the remote repository.  
   Requires the branch name as an argument.
+
+- `:AgitateBranchDelete` - Delete a named branch locally and, when it has one,
+  its remote counterpart.  
+  Takes `-b` for the branch and `-r` for the remote, in that order if you pass
+  them positionally. The branch is required, so calling the command with no
+  arguments is an error rather than a shorthand; the remote defaults to
+  `origin`.  
+  Asks for confirmation first, and offers a force delete for a branch that
+  still holds unmerged commits. It will not delete the branch you are on:
+  check out another one first, then name it.
 
 ## Usage
 
@@ -100,7 +165,7 @@ Install using your favorite package manager, for example [lazy](github.com/folke
 
 ```lua
 use {
-  'paulo-granthon/agitate.nvim',
+  'c0dorna/agitate.nvim',
   config = function()
     require('agitate').setup({
       github_username = '<make sure to set this>',
@@ -130,6 +195,13 @@ require('agitate').setup({
     init = { -- Initializing repositories context
       show_status = false, -- show the status of the repository after initializing it
       first_commit_message = 'first commit', -- message to use when initializing locally
+      remote_protocol = 'https', -- protocol for the `origin` remote: 'https' or 'ssh'
+    },
+  },
+
+  file = { -- File generation configuration
+    license = {
+      author = nil, -- copyright holder for a generated LICENSE, defaults to github_username
     },
   },
 }
@@ -143,29 +215,35 @@ Features planned for implementation
 - [ ] Branch functions:
 
   - [x] Create a new branch from the current one, checkout to it and push it to remote.
-  - [ ] Delete a branch both locally and from the remote repository.
+  - [x] Delete a branch both locally and from the remote repository.
 
 - [ ] Repository functions:
 
   - [x] Initialize a local repository.
     - [x] Initialize a repository with explicit name parameter
     - [x] Initialize an Organization repository
+    - [x] Choose between an `https` and an `ssh` remote
 
   - [x] Create a new remote repository on GitHub.
     - [x] Create repository with explicit name parameter
     - [x] Create Organization repository.
     - [x] Create private repository
 
-  - [ ] Add visibility function (change repo public / private)
+  - [x] Add visibility function (change repo public / private)
 
 - [ ] File generation functions:
-  - [ ] Add `.gitiginore` from github template
-  - [ ] Add `LICENSE` from github template
+  - [x] Add `.gitignore` from GitHub template
+  - [x] Add `LICENSE` from GitHub template
 
-  - [ ] Add `FUNDING.yml`
+  - [x] Add `.github/FUNDING.yml`
   - [ ] Add `MAINTAINERS.md` (?)
+    - Still open. GitHub has no template endpoint for this one, and there is no
+      settled convention for what it should contain, so it needs a decision
+      about the format before it can be generated.
 
 - [ ] Issues & PRs:
+  - [ ] Open, list, view, comment on, close and reopen issues.
+  - [x] Open, list, view, comment on and merge pull requests.
   - [x] Open, list, view, comment on, close and reopen issues.
   - [ ] Pull requests.
 

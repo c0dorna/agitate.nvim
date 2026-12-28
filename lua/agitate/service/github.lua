@@ -20,6 +20,7 @@ if not types_ok then
 end
 
 local http = http_or_err
+local util = require('agitate.util')
 
 ---GitHub's hard ceiling for a page of results.
 local PER_PAGE = 100
@@ -181,6 +182,52 @@ function M.create_repository(access_token, options, callback)
   )
 end
 
+---Changes the visibility of an existing repository.
+---@param access_token string Your GitHub PAT
+---@param owner string The user or organization owning the repository
+---@param repository string The repository name
+---@param is_private boolean `true` makes the repository private, `false` public
+---@param callback fun(ok: boolean, result: table|AgitateError) Completion handler
+function M.set_repository_visibility(access_token, owner, repository, is_private, callback)
+  M.call(access_token, {
+    path = 'repos/' .. owner .. '/' .. repository,
+    method = 'PATCH',
+    body = { private = is_private },
+  }, 'change the visibility of `' .. owner .. '/' .. repository .. '`', 200, callback)
+end
+
+---Lists the names of every available `.gitignore` template.
+---@param access_token string|nil
+---@param callback fun(ok: boolean, result: string[]|AgitateError)
+function M.list_gitignore_templates(access_token, callback)
+  M.get(access_token, 'gitignore/templates', 'list the gitignore templates', callback)
+end
+
+---Fetches one `.gitignore` template.
+---@param access_token string|nil
+---@param name string The template name, as returned by `list_gitignore_templates`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.get_gitignore_template(access_token, name, callback)
+  -- Encoded: GitHub has a `C++` template, and a name containing `#` or a
+  -- space would change which endpoint is reached rather than failing visibly.
+  M.get(access_token, 'gitignore/templates/' .. util.encode_path_segment(name), 'fetch the gitignore template `' .. name .. '`', callback)
+end
+
+---Lists the licenses GitHub can supply.
+---@param access_token string|nil
+---@param callback fun(ok: boolean, result: table[]|AgitateError)
+function M.list_licenses(access_token, callback)
+  M.get(access_token, 'licenses', 'list the available licenses', callback)
+end
+
+---Fetches one license, including its full text.
+---@param access_token string|nil
+---@param key string The license key, such as `mit`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.get_license(access_token, key, callback)
+  M.get(access_token, 'licenses/' .. util.encode_path_segment(key), 'fetch the license `' .. key .. '`', callback)
+end
+
 ---Fetches every page of a list endpoint.
 ---
 ---GitHub caps a page at 100 regardless of what is asked for, so a single
@@ -277,6 +324,8 @@ function M.create_comment(access_token, owner, repository, number, body, callbac
   }, 'comment on `' .. owner .. '/' .. repository .. '#' .. number .. '`', 201, callback)
 end
 
+---Lists the pull requests of a repository.
+
 ---Lists the issues of a repository.
 ---
 ---GitHub's issues endpoint also returns pull requests, which is a long
@@ -288,6 +337,20 @@ end
 ---@param repository string
 ---@param state string `open`, `closed` or `all`
 ---@param callback fun(ok: boolean, result: table[]|AgitateError)
+function M.list_pull_requests(access_token, owner, repository, state, callback)
+  M.get_all(
+    access_token,
+    'repos/' .. owner .. '/' .. repository .. '/pulls?state=' .. state,
+    'list the pull requests of `' .. owner .. '/' .. repository .. '`',
+    callback
+  )
+end
+
+---Fetches a single pull request.
+---
+---The list endpoint omits `mergeable` and `mergeable_state`; only the single
+---pull request endpoint computes them, which is why merging fetches first.
+
 function M.list_issues(access_token, owner, repository, state, callback)
   M.get_all(
     access_token,
@@ -317,6 +380,44 @@ end
 ---@param repository string
 ---@param number number
 ---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.get_pull_request(access_token, owner, repository, number, callback)
+  M.get(access_token, 'repos/' .. owner .. '/' .. repository .. '/pulls/' .. number, 'read pull request #' .. number, callback)
+end
+
+---Opens a new pull request.
+---@param access_token string
+---@param owner string
+---@param repository string
+---@param pull table `{ title = string, body = string, head = string, base = string }`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.create_pull_request(access_token, owner, repository, pull, callback)
+  M.call(access_token, {
+    path = 'repos/' .. owner .. '/' .. repository .. '/pulls',
+    method = 'POST',
+    body = {
+      title = pull.title,
+      body = pull.body,
+      head = pull.head,
+      base = pull.base,
+    },
+  }, 'open a pull request on `' .. owner .. '/' .. repository .. '`', 201, callback)
+end
+
+---Merges a pull request.
+---@param access_token string
+---@param owner string
+---@param repository string
+---@param number number
+---@param method string `merge`, `squash` or `rebase`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.merge_pull_request(access_token, owner, repository, number, method, callback)
+  M.call(access_token, {
+    path = 'repos/' .. owner .. '/' .. repository .. '/pulls/' .. number .. '/merge',
+    method = 'PUT',
+    body = { merge_method = method },
+  }, 'merge pull request #' .. number, 200, callback)
+end
+
 function M.get_issue(access_token, owner, repository, number, callback)
   M.get(access_token, 'repos/' .. owner .. '/' .. repository .. '/issues/' .. number, 'read issue #' .. number, function(read_ok, result)
     if not read_ok then

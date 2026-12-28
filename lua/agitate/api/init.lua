@@ -22,6 +22,20 @@ function M.setup()
     agitate_error.throw(repo_or_err)
   end
 
+  local file_ok, file_or_err = pcall(require, 'agitate.api.file')
+  if file_ok then
+    file_or_err.setup()
+  else
+    agitate_error.throw(file_or_err)
+  end
+
+  local pr_ok, pr_or_err = pcall(require, 'agitate.api.pr')
+  if pr_ok then
+    pr_or_err.setup()
+  else
+    agitate_error.throw(pr_or_err)
+  end
+
   local issue_ok, issue_or_err = pcall(require, 'agitate.api.issue')
   if issue_ok then
     issue_or_err.setup()

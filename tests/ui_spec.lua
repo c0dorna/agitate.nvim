@@ -218,3 +218,107 @@ describe('ui.document', function()
     end)
   end)
 end)
+
+describe('ui.buffer open', function()
+  local editor = require('agitate.ui.buffer')
+  local name = 'agitate://pr/acme/agitate/new'
+  local original_notify, warnings
+
+  before_each(function()
+    original_notify, warnings = vim.notify, {}
+    vim.notify = function(message)
+      warnings[#warnings + 1] = message
+    end
+  end)
+
+  after_each(function()
+    vim.notify = original_notify
+    vim.cmd('silent! %bwipeout!')
+  end)
+
+  ---Opens the editor, types into it and writes it, returning what was submitted.
+  local function submit(lines)
+    local submission = { calls = 0 }
+
+    editor.open({ name = name, help = { 'one', 'two' } }, function(title, body, finish)
+      submission.calls = submission.calls + 1
+      submission.title, submission.body, submission.finish = title, body, finish
+    end)
+
+    submission.buffer = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    vim.cmd('write')
+
+    return submission
+  end
+
+  it('keeps the text when the submission fails, and can send it again', function()
+    local submission = submit({ 'Title', '', 'A long body' })
+
+    submission.finish(false)
+
+    assert.are.same({ 'Title', '', 'A long body' }, vim.api.nvim_buf_get_lines(submission.buffer, 0, -1, false))
+    assert.is_true(vim.bo[submission.buffer].modified)
+
+    vim.cmd('write')
+    assert.are.equal(2, submission.calls)
+  end)
+
+  it('closes the buffer only once the submission succeeds', function()
+    local submission = submit({ 'Title' })
+
+    assert.is_true(vim.api.nvim_buf_is_valid(submission.buffer))
+    submission.finish(true)
+    assert.is_false(vim.api.nvim_buf_is_valid(submission.buffer))
+  end)
+
+  it('does not submit twice while the first is on its way', function()
+    local submission = submit({ 'Title' })
+
+    vim.cmd('write')
+
+    assert.are.equal(1, submission.calls)
+  end)
+
+  it('returns to a buffer already being written instead of failing', function()
+    local submission = submit({ 'Title' })
+
+    vim.cmd('new')
+    editor.open({ name = name }, function() end)
+
+    assert.are.equal(submission.buffer, vim.api.nvim_get_current_buf())
+    assert.are.equal(1, #warnings)
+  end)
+
+  it('scrolls the help above the first line into view', function()
+    editor.open({ name = name, help = { 'one', 'two' } }, function() end)
+
+    assert.are.equal(2, vim.fn.winsaveview().topfill)
+  end)
+end)
+
+describe('ui.scratch', function()
+  after_each(function()
+    vim.cmd('silent! %bwipeout!')
+  end)
+
+  it('refreshes a list that is already open', function()
+    local list = require('agitate.ui.list')
+    local options = { name = 'agitate://issues/a/b?state=open', help = { 'keys' } }
+
+    list.open(vim.tbl_extend('force', options, { entries = { { number = 1, state = 'open', title = 'old' } } }))
+    list.open(vim.tbl_extend('force', options, { entries = { { number = 2, state = 'open', title = 'new' } } }))
+
+    assert.are.same({ '#2  open  new' }, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+    assert.is_false(vim.bo.modifiable)
+  end)
+
+  it('refreshes a document that is already open', function()
+    local document = require('agitate.ui.document')
+
+    document.open('agitate://pr/a/b/1', { 'old' })
+    document.open('agitate://pr/a/b/1', { 'new' })
+
+    assert.are.same({ 'new' }, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+  end)
+end)

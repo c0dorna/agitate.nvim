@@ -1,5 +1,7 @@
 local M = {}
 
+local scratch = require('agitate.ui.scratch')
+
 local NAMESPACE = vim.api.nvim_create_namespace('agitate_editor')
 
 ---Splits edited buffer lines into a title and a body.
@@ -66,9 +68,22 @@ end
 ---first line and collapsed the blank line after it, which the help text then
 ---described inaccurately.
 ---
+---The buffer stays open, and modified, until the caller reports how the
+---submission went. Closing it on write threw the text away whenever the request
+---failed, and `:wq` could end Neovim before the request was sent.
+---
 ---@param opts table `{ name = string, help = string[]|nil, initial = string[]|nil, raw = boolean|nil }`
----@param callback fun(title: string, body: string) Called once, on submit
+---@param callback fun(title: string, body: string, finish: fun(success: boolean)) Called on
+---submit. `finish(true)` closes the buffer, `finish(false)` keeps it for another try.
 function M.open(opts, callback)
+  local existing = scratch.find(opts.name)
+
+  if existing then
+    vim.api.nvim_win_set_buf(0, existing)
+
+    return vim.notify('Already being written here. Submit it, or `:q!` to abandon it first.', vim.log.levels.WARN)
+  end
+
   local buffer = vim.api.nvim_create_buf(false, true)
 
   vim.api.nvim_set_option_value('bufhidden', 'wipe', { buf = buffer })
@@ -97,8 +112,15 @@ function M.open(opts, callback)
     vim.api.nvim_buf_set_extmark(buffer, NAMESPACE, 0, 0, {
       virt_lines = virtual_lines,
       virt_lines_above = true,
+      right_gravity = false,
     })
+
+    -- Lines above the first one sit outside the window until it is scrolled to
+    -- them, so without this the instructions are never seen.
+    vim.fn.winrestview({ topfill = #virtual_lines })
   end
+
+  local sending = false
 
   -- Deliberately not `once`. An empty buffer submits nothing and returns, and
   -- with `once` that first write also removed the handler, so the user could
@@ -107,6 +129,10 @@ function M.open(opts, callback)
   vim.api.nvim_create_autocmd('BufWriteCmd', {
     buffer = buffer,
     callback = function()
+      if sending then
+        return vim.notify('Still sending, hold on.', vim.log.levels.WARN)
+      end
+
       local lines = vim.api.nvim_buf_get_lines(buffer, 0, -1, false)
       local title, body
 
@@ -118,17 +144,23 @@ function M.open(opts, callback)
         title, body = M.parse(lines)
       end
 
-      vim.api.nvim_set_option_value('modified', false, { buf = buffer })
-
       if not title then
+        vim.api.nvim_set_option_value('modified', false, { buf = buffer })
         vim.notify('Nothing to submit, the buffer was empty.', vim.log.levels.WARN)
 
         return
       end
 
-      vim.api.nvim_buf_delete(buffer, { force = true })
+      sending = true
+      vim.api.nvim_set_option_value('modified', true, { buf = buffer })
 
-      callback(title, body)
+      callback(title, body, function(success)
+        sending = false
+
+        if success and vim.api.nvim_buf_is_valid(buffer) then
+          vim.api.nvim_buf_delete(buffer, { force = true })
+        end
+      end)
     end,
   })
 
