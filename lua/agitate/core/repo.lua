@@ -416,7 +416,10 @@ function M._clone(url, destination, token)
     GIT_TERMINAL_PROMPT = '0',
   }
 
-  if token then
+  -- Only https authenticates with a credential. ssh uses the user's keys, and
+  -- putting the token in the environment of a clone that cannot use it would
+  -- expose it for nothing.
+  if token and url:sub(1, 8) == 'https://' then
     -- The credential goes in the environment, which only this user can read,
     -- rather than in the argument vector, which anything running as this user
     -- can read out of `/proc/<pid>/cmdline` while the clone is open.
@@ -426,9 +429,17 @@ function M._clone(url, destination, token)
     -- of the subcommand in the argument vector, where a progress flag can no
     -- longer be placed after it.
     env.AGITATE_TOKEN = token
-    env.GIT_CONFIG_COUNT = '1'
+
+    -- Two entries. The first clears whatever helpers the user has configured,
+    -- so theirs does not answer first for a clone meant to use this
+    -- credential. The second is scoped to GitHub over https: an unscoped
+    -- helper offers the token to whatever host git ends up talking to, a
+    -- redirect included.
+    env.GIT_CONFIG_COUNT = '2'
     env.GIT_CONFIG_KEY_0 = 'credential.helper'
-    env.GIT_CONFIG_VALUE_0 = '!f(){ echo username=x; echo "password=$AGITATE_TOKEN"; };f'
+    env.GIT_CONFIG_VALUE_0 = ''
+    env.GIT_CONFIG_KEY_1 = 'credential.https://github.com.helper'
+    env.GIT_CONFIG_VALUE_1 = '!f(){ echo username=x; echo "password=$AGITATE_TOKEN"; };f'
   end
 
   util.git_async({ 'clone', url, destination }, {

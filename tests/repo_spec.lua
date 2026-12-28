@@ -123,6 +123,37 @@ describe('core.repo clone', function()
     assert.is_nil(table.concat(runs[1], ' '):find('ghp_secret', 1, true))
   end)
 
+  -- An unscoped helper answers for whatever host git ends up talking to, a
+  -- redirect included, so the token is offered only to GitHub over https.
+  it('offers the credential to github over https and nowhere else', function()
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.equal('credential.https://github.com.helper', options_of.clone.env.GIT_CONFIG_KEY_1)
+    assert.is_truthy(options_of.clone.env.GIT_CONFIG_VALUE_1:find('AGITATE_TOKEN', 1, true))
+  end)
+
+  -- A helper the user already configured would otherwise answer first, and
+  -- this clone is meant to use the credential Agitate resolved.
+  it('clears inherited helpers for the clone', function()
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.equal('credential.helper', options_of.clone.env.GIT_CONFIG_KEY_0)
+    assert.are.equal('', options_of.clone.env.GIT_CONFIG_VALUE_0)
+    assert.are.equal('2', options_of.clone.env.GIT_CONFIG_COUNT)
+  end)
+
+  -- ssh authenticates with keys, so there is nothing for a credential helper
+  -- to answer and no reason for the token to be in the environment at all.
+  it('sends no credential at all over ssh', function()
+    require('agitate').setup({ github_username = 'acme', repo = { init = { remote_protocol = 'ssh' } } })
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.is_nil(options_of.clone.env.AGITATE_TOKEN)
+    assert.is_nil(options_of.clone.env.GIT_CONFIG_COUNT)
+    assert.are.equal('0', options_of.clone.env.GIT_TERMINAL_PROMPT)
+  end)
+
   it('refuses a destination that is already there', function()
     existing['/tmp/work/agitate'] = true
 
