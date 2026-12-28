@@ -79,7 +79,7 @@ Install using your favorite package manager, for example [lazy](github.com/folke
 
 ```lua
 use {
-  'paulo-granthon/agitate.nvim',
+  'c0dorna/agitate.nvim',
   config = function()
     require('agitate').setup({
       github_username = '<make sure to set this>',
