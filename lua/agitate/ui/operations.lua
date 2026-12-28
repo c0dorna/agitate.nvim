@@ -53,6 +53,13 @@ end
 ---@param frame number
 ---@return string
 local function bar(record, frame)
+  -- Nothing is in progress once it has finished. A sweep here animated done,
+  -- failed and cancelled rows for their whole five minutes, as though the work
+  -- were still going.
+  if record.finished_at then
+    return string.rep(' ', BAR_WIDTH + 5)
+  end
+
   if record.progress then
     local filled = math.floor(record.progress * BAR_WIDTH + 0.5)
 

@@ -86,6 +86,50 @@ describe('operations', function()
     assert.are.equal('line 250', output[200])
   end)
 
+  it('lists running work before finished work, oldest first within each', function()
+    local first = operations.start({ kind = 'http', label = 'GET one' })
+    local second = operations.start({ kind = 'http', label = 'GET two' })
+    local third = operations.start({ kind = 'http', label = 'GET three' })
+
+    operations.finish(second, 'done')
+
+    local order = {}
+
+    for _, record in ipairs(operations.list(0)) do
+      if record.id == first or record.id == second or record.id == third then
+        order[#order + 1] = record.id
+      end
+    end
+
+    assert.are.same({ first, third, second }, order)
+  end)
+
+  it('forgets an expired record when something new registers', function()
+    operations._now = function()
+      return 0
+    end
+
+    local expired = operations.start({ kind = 'http', label = 'GET' })
+    operations.finish(expired, 'done')
+
+    operations._now = function()
+      return operations.RETENTION + 1
+    end
+
+    operations.start({ kind = 'http', label = 'GET later' })
+
+    assert.is_nil(operations.get(expired))
+  end)
+
+  it('lets a success stand when it arrives during a cancel', function()
+    local id = operations.start({ kind = 'http', label = 'GET' })
+
+    operations.finish(id, 'cancelling')
+    operations.finish(id, 'done')
+
+    assert.are.equal('done', operations.get(id).state)
+  end)
+
   it('clears finished operations and keeps running ones', function()
     local running = operations.start({ kind = 'http', label = 'GET' })
     local finished = operations.start({ kind = 'http', label = 'GET' })

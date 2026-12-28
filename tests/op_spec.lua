@@ -27,6 +27,32 @@ describe('core.op', function()
     assert.are.equal(elsewhere, vim.api.nvim_get_current_buf())
   end)
 
+  -- Cancelling the wrong operation is the worst thing this view can do, and
+  -- the rows move on their own: finishing an operation drops it below the live
+  -- ones, which pulls everything under it up a line.
+  it('keeps the cursor on the same operation when the rows move', function()
+    local above = operations.start({ kind = 'http', label = 'GET above' })
+    operations.start({ kind = 'http', label = 'GET below' })
+
+    core.List()
+
+    local buffer = vim.api.nvim_get_current_buf()
+    local line
+
+    for index, text in ipairs(vim.api.nvim_buf_get_lines(buffer, 0, -1, false)) do
+      if text:find('GET below', 1, true) then
+        line = index
+      end
+    end
+
+    vim.api.nvim_win_set_cursor(0, { line, 0 })
+
+    operations.finish(above, 'done')
+    core._redraw(buffer)
+
+    assert.is_truthy(core._under_cursor().label:find('GET below', 1, true))
+  end)
+
   it('clears finished operations and leaves running ones', function()
     local running = operations.start({ kind = 'http', label = 'GET one' })
     local finished = operations.start({ kind = 'http', label = 'GET two' })

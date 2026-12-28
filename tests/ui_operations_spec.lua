@@ -50,6 +50,14 @@ describe('ui.operations', function()
     assert.is_truthy(lines[2]:find('58%%'))
   end)
 
+  it('draws no bar at all on a finished row', function()
+    local first = ui.render({ done(0) }, 0, 1)
+    local second = ui.render({ done(0) }, 0, 2)
+
+    assert.are.equal(first[2], second[2])
+    assert.is_nil(first[2]:find('#', 1, true))
+  end)
+
   it('marks a finished operation with the done group', function()
     local _, highlights = ui.render({ done(0) }, 0, 1)
 

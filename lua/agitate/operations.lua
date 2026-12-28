@@ -40,6 +40,17 @@ end
 ---@param spec table `{ kind = string, label = string, target = string|nil, retryable = boolean|nil, handle = table|nil, inputs = table|nil }`
 ---@return number id
 function M.start(spec)
+  -- Expired records are dropped here rather than on a schedule, which keeps
+  -- the promise that nothing ticks when no view is open: the only moment the
+  -- store grows is also the only moment it needs pruning.
+  local now = M._now()
+
+  for id, record in pairs(records) do
+    if record.finished_at and now - record.finished_at >= M.RETENTION then
+      records[id] = nil
+    end
+  end
+
   last_id = last_id + 1
 
   records[last_id] = {
@@ -74,9 +85,10 @@ function M.finish(id, state)
 
   -- A process that was cancelled also exits, and its callback reports that
   -- exit however a killed process reports one. Recording it as a failure would
-  -- turn the user's own decision into an error, so the cancel wins whichever
-  -- of the two arrives second.
-  if record.state == 'cancelling' then
+  -- turn the user's own decision into an error, so the cancel wins. A success
+  -- is left alone: curl can finish in the window between the signal and its
+  -- own callback, and the pull request it created exists either way.
+  if record.state == 'cancelling' and state ~= 'done' then
     state = 'cancelled'
   end
 
@@ -142,6 +154,12 @@ function M.cancel(id)
     return
   end
 
+  -- Asking twice does not send twice. Holding the key down would otherwise
+  -- queue a fresh signal and another escalation closure per keypress.
+  if record.state == 'cancelling' then
+    return
+  end
+
   local handle = record.handle
 
   if not handle then
@@ -185,8 +203,17 @@ function M.list(now)
     end
   end
 
+  -- Live work first, oldest first inside each group. Sorting by id alone sank
+  -- a clone that had been running for four minutes below five requests that
+  -- had since finished, and it inserted every new row above the cursor.
   table.sort(listed, function(left, right)
-    return left.id > right.id
+    local left_live, right_live = LIVE[left.state], LIVE[right.state]
+
+    if left_live ~= right_live then
+      return left_live
+    end
+
+    return left.id < right.id
   end)
 
   return listed

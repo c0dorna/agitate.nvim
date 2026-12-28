@@ -59,6 +59,14 @@ end
 function M.throw(err)
   local message = M.describe(err) or M.unhandled('agitate.error.throw').message
 
+  -- A cancellation travels the same path as a failure, because it reaches the
+  -- caller through the same callback, but it is not one: the user asked for
+  -- it. Reporting "there was an error" for something they just requested is
+  -- how a tool teaches people to ignore its errors.
+  if type(err) == 'table' and err.cancelled then
+    return vim.notify(message, vim.log.levels.INFO)
+  end
+
   vim.notify('There was an error during execution of agitate.nvim:\n' .. message, vim.log.levels.ERROR)
 end
 

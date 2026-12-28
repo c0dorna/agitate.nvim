@@ -252,9 +252,49 @@ describe('service.http registration', function()
   end)
 
   it('never keeps the token in the record', function()
-    local id = http.request({ url = 'https://api.github.com/user', token = 'ghp_secret' }, function() end)
+    local id = http.request({ url = 'https://api.github.com/user', token = 'ghp_secret', body = { a = 1 } }, function() end)
+    local record = operations.get(id)
 
-    assert.is_nil(vim.inspect(operations.get(id)):find('ghp_secret', 1, true))
+    -- Asserted field by field. A `vim.inspect` of the whole record passes
+    -- trivially while `vim.system` is a stub, so it would not catch a future
+    -- change that put the token in the label or in the retry inputs.
+    assert.is_nil(record.label:find('ghp_secret', 1, true))
+    assert.is_nil(record.target)
+    assert.is_nil(record.inputs)
+  end)
+
+  it('records the response body as the operation output', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    on_exit({ code = 0, stdout = '{"login":"acme"}\n200', stderr = '' })
+
+    assert.are.equal('{"login":"acme"}', operations.get(id).output[1])
+  end)
+
+  it('marks a cancelled request as cancelled rather than as an error', function()
+    local reported
+
+    local id = http.request({ url = 'https://api.github.com/user' }, function(_, result)
+      reported = result
+    end)
+
+    operations.cancel(id)
+    on_exit({ signal = 15, code = nil, stdout = '', stderr = '' })
+    vim.wait(50, function()
+      return reported ~= nil
+    end)
+
+    assert.is_true(reported.cancelled)
+  end)
+
+  it('sends one sigterm however many times a cancel is asked for', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    operations._defer = function() end
+    operations.cancel(id)
+    operations.cancel(id)
+
+    assert.are.same({ 'sigterm' }, killed)
   end)
 
   it('finishes the record when the request completes', function()

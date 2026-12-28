@@ -14,6 +14,13 @@ local view = require('agitate.ui.operations')
 local NAME = 'agitate://operations'
 local NAMESPACE = vim.api.nvim_create_namespace('agitate_operations_view')
 
+---The legend lives in a namespace of its own.
+---
+---`_redraw` clears the row highlights on every tick, and a legend sharing
+---that namespace went with them: the keys vanished a second after the view
+---opened.
+local LEGEND = vim.api.nvim_create_namespace('agitate_operations_legend')
+
 ---How often the view redraws, in milliseconds.
 ---
 ---Only the drawing is on a clock. The records need nothing: `finished_at` is
@@ -63,6 +70,11 @@ function M._redraw(buffer)
   local records = operations.list()
   local lines, highlights = view.render(records, operations._now(), frame)
 
+  -- Which record the cursor is on, not which line. Work finishing or starting
+  -- reorders the rows under the cursor, and `x` on a row that moved would
+  -- cancel whatever took its place.
+  local focused = vim.api.nvim_win_get_buf(0) == buffer and shown[vim.api.nvim_win_get_cursor(0)[1]] or nil
+
   shown = {}
 
   for index, record in ipairs(records) do
@@ -82,6 +94,16 @@ function M._redraw(buffer)
       line_hl_group = highlight.group,
     })
   end
+
+  if focused then
+    for line, record in pairs(shown) do
+      if record.id == focused.id then
+        vim.api.nvim_win_set_cursor(0, { line, 0 })
+
+        return
+      end
+    end
+  end
 end
 
 ---Forgets the finished records and redraws.
@@ -94,8 +116,9 @@ function M._clear_done(buffer)
   end
 end
 
+---The record on the cursor's line, if the cursor is on one.
 ---@return table|nil
-local function under_cursor()
+function M._under_cursor()
   return shown[vim.api.nvim_win_get_cursor(0)[1]]
 end
 
@@ -116,7 +139,13 @@ local function open_target(record)
     return vim.notify('That one has nothing to open.', vim.log.levels.WARN)
   end
 
-  vim.ui.open(record.target)
+  -- Reported rather than dropped. With no opener configured `vim.ui.open`
+  -- fails quietly, and a key that does nothing reads as a broken plugin.
+  local opened, reason = vim.ui.open(record.target)
+
+  if not opened then
+    agitate_error.throw('core.op -- Error: could not open `' .. record.target .. '`.\n' .. tostring(reason))
+  end
 end
 
 ---List what Agitate has in flight, and what it finished recently
@@ -134,23 +163,14 @@ function M.List()
       M._redraw(buffer)
     end,
     ['r'] = function(record)
-      local reason = view.retry_reason(record)
-
-      if reason then
-        return vim.notify(reason, vim.log.levels.WARN)
-      end
-
-      agitate_error.throw('core.op.List -- Error: retrying is not wired up yet.')
+      vim.notify(view.retry_reason(record) or 'Nothing to retry.', vim.log.levels.WARN)
     end,
     ['o'] = open_target,
-    ['C'] = function()
-      M._clear_done(buffer)
-    end,
   }
 
   for key, action in pairs(keymaps) do
     vim.keymap.set('n', key, function()
-      local record = under_cursor()
+      local record = M._under_cursor()
 
       if record then
         action(record)
@@ -158,13 +178,23 @@ function M.List()
     end, { buffer = buffer, nowait = true, silent = true })
   end
 
-  vim.api.nvim_buf_set_extmark(buffer, NAMESPACE, 0, 0, {
-    virt_lines = {
-      { { '', 'Comment' } },
-      { { '<CR> output   x cancel   r retry   o open target   C clear done   q quit', 'Comment' } },
-    },
-    virt_lines_above = true,
-  })
+  -- Outside that loop on purpose: clearing acts on the whole store, so gating
+  -- it on a record under the cursor made it do nothing from the line the view
+  -- opens on, which is the header.
+  vim.keymap.set('n', 'C', function()
+    M._clear_done(buffer)
+  end, { buffer = buffer, nowait = true, silent = true })
+
+  -- Under the header rather than above it, and only once: `List` on an already
+  -- open view would otherwise stack a second copy.
+  if #vim.api.nvim_buf_get_extmarks(buffer, LEGEND, 0, -1, {}) == 0 then
+    vim.api.nvim_buf_set_extmark(buffer, LEGEND, 0, 0, {
+      virt_lines = {
+        { { '<CR> output   x cancel   r retry   o open target   C clear done   q quit', 'Comment' } },
+        { { '', 'Comment' } },
+      },
+    })
+  end
 
   stop()
 
@@ -181,6 +211,7 @@ function M.List()
   vim.api.nvim_create_autocmd('BufWipeout', {
     buffer = buffer,
     once = true,
+    group = vim.api.nvim_create_augroup('agitate_operations_view', { clear = true }),
     callback = stop,
   })
 end

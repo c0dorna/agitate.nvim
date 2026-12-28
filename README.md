@@ -205,12 +205,14 @@ and repository anywhere below.
 
 - `:AgitateOpList` - List what Agitate has in flight, and what it finished in
   the last five minutes.  
-  In the list: `<CR>` shows what an operation has written, `x` cancels, `r`
-  retries, `o` opens what it concerns, `C` forgets the finished ones and `q`
-  quits.  
+  In the list: `<CR>` shows what an operation has written, `x` cancels it, `o`
+  opens what it concerns, `C` forgets the finished ones and `q` quits. `r`
+  retries, and for now reports why it cannot: nothing yet keeps what it was
+  given, because a request's would include your token.  
   Running work shows how long it has been going, finished work how long before
   the record is forgotten. A request shows no progress bar: GitHub reports no
-  progress for one, so a bar would be a guess.
+  progress for one, so a bar would be a guess. It has nothing to open either,
+  since the only address it knows is the API endpoint.
 
 ## Usage
 
