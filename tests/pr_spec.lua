@@ -478,12 +478,13 @@ describe('core.pr checkout', function()
   local github = require('agitate.service.github')
   local util = require('agitate.util')
   local core = require('agitate.core.pr')
-  local original_get, original_async, original_notify, original_options
-  local pull, runs, failures, notified, ran
+  local original_get, original_async, original_notify, original_options, original_origin
+  local pull, runs, failures, notified, ran, origin
 
   before_each(function()
     original_get, original_async = github.get_pull_request, util.git_async
     original_notify, original_options = vim.notify, require('agitate.config').options
+    original_origin = util.origin_repository
     require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
 
     runs, failures, notified = {}, {}, ''
@@ -498,6 +499,11 @@ describe('core.pr checkout', function()
       end
     end
     pull = { number = 7, head = { ref = 'feature', repo = { full_name = 'acme/agitate' } } }
+    origin = { 'acme', 'agitate' }
+
+    util.origin_repository = function(callback)
+      callback(origin[1], origin[2])
+    end
 
     vim.notify = function(message)
       notified = notified .. tostring(message)
@@ -521,13 +527,20 @@ describe('core.pr checkout', function()
   after_each(function()
     github.get_pull_request, util.git_async = original_get, original_async
     vim.notify, require('agitate.config').options = original_notify, original_options
+    util.origin_repository = original_origin
   end)
 
   it('fetches the pull request head into a branch named after it', function()
     core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
 
-    assert.are.same({ 'fetch', 'origin', 'pull/7/head:feature' }, ran('fetch'))
-    assert.are.same({ 'checkout', '--', 'feature' }, ran('checkout'))
+    -- Both sides fully qualified, so the ref that was checked for and the ref
+    -- that gets written are the same one.
+    assert.are.same({ 'fetch', 'origin', 'refs/pull/7/head:refs/heads/feature' }, ran('fetch'))
+
+    -- The branch comes before `--`, never after it. After `--` git reads the
+    -- name as a path and restores that file from the index, which checks out
+    -- no branch at all and discards whatever was uncommitted in it.
+    assert.are.same({ 'checkout', 'feature', '--' }, ran('checkout'))
   end)
 
   -- A fork's branch name is whatever its author called it, and `main` or
@@ -537,7 +550,7 @@ describe('core.pr checkout', function()
 
     core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
 
-    assert.are.same({ 'fetch', 'origin', 'pull/7/head:pr-7-main' }, ran('fetch'))
+    assert.are.same({ 'fetch', 'origin', 'refs/pull/7/head:refs/heads/pr-7-main' }, ran('fetch'))
   end)
 
   -- Fetching over an existing branch can discard commits that are nowhere
@@ -554,6 +567,26 @@ describe('core.pr checkout', function()
     core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
 
     assert.is_truthy(notified:find('already exists', 1, true))
+    assert.is_nil(ran('fetch'))
+  end)
+
+  -- `fetch origin` can only answer for the repository `origin` points at, so a
+  -- pull request read from somewhere else would fetch whatever carries that
+  -- number here instead.
+  it('refuses when origin is not the repository the pull request came from', function()
+    origin = { 'octocat', 'other' }
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_nil(ran('fetch'))
+    assert.is_truthy(notified:find('origin', 1, true))
+  end)
+
+  it('refuses a head whose name would be read as an option', function()
+    pull = { number = 7, head = { ref = '-rf', repo = { full_name = 'acme/agitate' } } }
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
     assert.is_nil(ran('fetch'))
   end)
 
