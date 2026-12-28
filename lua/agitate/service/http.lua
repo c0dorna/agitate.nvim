@@ -74,7 +74,12 @@ function M._build_argv(request)
     -- GitHub puts the useful explanation in the body of a 4xx, and `--fail`
     -- would throw that body away.
     '--write-out',
-    '\n%{http_code}',
+    -- One named response header can ride along above the status, for the
+    -- requests that need one. Asked for here rather than added to every
+    -- request on purpose: `%header{}` needs curl 7.84, and an older curl
+    -- prints the directive back, which a global write-out would hand to every
+    -- caller as a header value.
+    request.capture_header and ('\n%header{' .. request.capture_header .. '}\n%{http_code}') or '\n%{http_code}',
   }
 
   if request.body ~= nil then
@@ -92,15 +97,25 @@ function M._build_argv(request)
   return argv
 end
 
----Splits curl's stdout into the response body and the trailing status code.
+---Splits curl's stdout into the body, the status code and a captured header.
 ---@param stdout string
+---@param captured boolean|nil Whether a header was asked for, and so present
 ---@return string body
 ---@return number|nil status
-function M._split_response(stdout)
+---@return string|nil header The captured value, or nil when there is none to trust
+function M._split_response(stdout, captured)
   local lines = vim.split(stdout or '', '\n')
   local status = tonumber(table.remove(lines))
+  local header = captured and table.remove(lines) or nil
 
-  return table.concat(lines, '\n'), status
+  -- A curl older than 7.84 does not understand the directive and prints it
+  -- verbatim. Reporting that back as a value would turn a version problem
+  -- into a wrong answer, so it is treated as no answer at all.
+  if header ~= nil and (header == '' or header:find('%%header{')) then
+    header = nil
+  end
+
+  return table.concat(lines, '\n'), status, header
 end
 
 ---Performs an HTTP request asynchronously.
@@ -183,7 +198,7 @@ function M.request(request, callback)
         })
       end
 
-      local raw, status = M._split_response(completed.stdout)
+      local raw, status, captured = M._split_response(completed.stdout, request.capture_header ~= nil)
 
       if not status then
         return finish(false, {
@@ -209,6 +224,7 @@ function M.request(request, callback)
         status = status,
         body = decode_ok and decoded or nil,
         raw = raw,
+        captured = captured,
       })
     end)
 

@@ -6,6 +6,9 @@
 ---Agitate does. Pass one to take that over, for a request that must use a
 ---specific credential or none at all.
 ---@field body? table Encoded as JSON and sent as the request body
+---@field capture_header? string One response header to read back, by name.
+---Needs curl 7.84 or newer, so a caller treats an absent value as unknown
+---rather than as empty.
 
 ---@class HttpResponse
 ---@field status number The HTTP status code
@@ -13,3 +16,4 @@
 ---Any JSON type, not only an object: a bare string, number or boolean decodes
 ---to the matching Lua value, which is why callers type check before indexing.
 ---@field raw string The undecoded response body
+---@field captured? string|nil The header named by `capture_header`, when curl could read it

@@ -491,3 +491,45 @@ describe('service.http token resolution', function()
     assert.is_true(reported.cancelled)
   end)
 end)
+
+describe('service.http header capture', function()
+  local http = require('agitate.service.http')
+
+  it('captures a named response header when the request asks for one', function()
+    local argv = http._build_argv({ url = 'https://api.github.com/user', capture_header = 'x-oauth-scopes' })
+    local index = vim.fn.index(argv, '--write-out')
+
+    assert.are.equal('\n%header{x-oauth-scopes}\n%{http_code}', argv[index + 2])
+  end)
+
+  it('asks only for the status code when it does not', function()
+    local argv = http._build_argv({ url = 'https://api.github.com/user' })
+    local index = vim.fn.index(argv, '--write-out')
+
+    assert.are.equal('\n%{http_code}', argv[index + 2])
+  end)
+
+  it('reads the captured header from the line above the status', function()
+    local body, status, captured = http._split_response('{"login":"octocat"}\nrepo, gist\n200', true)
+
+    assert.are.equal('{"login":"octocat"}', body)
+    assert.are.equal(200, status)
+    assert.are.equal('repo, gist', captured)
+  end)
+
+  it('leaves the captured value nil when nothing was asked for', function()
+    local body, status, captured = http._split_response('{"login":"octocat"}\n200')
+
+    assert.are.equal('{"login":"octocat"}', body)
+    assert.are.equal(200, status)
+    assert.is_nil(captured)
+  end)
+
+  -- A curl older than 7.84 does not understand `%header{}` and prints it
+  -- literally, which would otherwise be reported to the user as a scope.
+  it('reports nothing captured when curl echoed the directive back', function()
+    local _, _, captured = http._split_response('{}\n%header{x-oauth-scopes}\n200', true)
+
+    assert.is_nil(captured)
+  end)
+end)
