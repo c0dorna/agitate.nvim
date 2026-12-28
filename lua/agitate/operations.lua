@@ -18,6 +18,9 @@ M.RETENTION = 5 * 60 * 1000
 ---and the record outlives the process by five minutes at most.
 local OUTPUT_LINES = 200
 
+---How long a cancelled process gets to exit on its own before it is killed.
+M.GRACE = 3000
+
 ---States a record can still leave.
 local LIVE = { running = true, cancelling = true }
 
@@ -65,15 +68,16 @@ function M.finish(id, state)
     return
   end
 
-  -- A process that was cancelled also exits, and its callback reports that
-  -- exit as a failure. Letting it through would turn the user's own decision
-  -- into an error and resurrect a line the view had already settled.
-  if record.state == 'cancelling' and state ~= 'cancelled' then
+  if not LIVE[record.state] then
     return
   end
 
-  if not LIVE[record.state] then
-    return
+  -- A process that was cancelled also exits, and its callback reports that
+  -- exit however a killed process reports one. Recording it as a failure would
+  -- turn the user's own decision into an error, so the cancel wins whichever
+  -- of the two arrives second.
+  if record.state == 'cancelling' then
+    state = 'cancelled'
   end
 
   record.state = state
@@ -115,6 +119,51 @@ function M.append_output(id, chunk)
   end
 end
 
+---Hands a record the process handle that can stop it.
+---
+---Separate from `start` because the handle does not exist until the process
+---has been spawned, which is after the record has to exist to be finished.
+---@param id number
+---@param handle table A `vim.system` object
+function M.attach(id, handle)
+  local record = records[id]
+
+  if record then
+    record.handle = handle
+  end
+end
+
+---Stops an operation: `SIGTERM`, then `SIGKILL` if it is still there.
+---@param id number
+function M.cancel(id)
+  local record = records[id]
+
+  if not record or not LIVE[record.state] then
+    return
+  end
+
+  local handle = record.handle
+
+  if not handle then
+    return M.finish(id, 'cancelled')
+  end
+
+  record.state = 'cancelling'
+  handle:kill('sigterm')
+
+  -- A process that ignores `SIGTERM` would otherwise sit in the view reading
+  -- `cancelling` for the rest of the session, which is the one state the user
+  -- has no way to act on.
+  M._defer(M.GRACE, function()
+    local current = records[id]
+
+    if current and current.state == 'cancelling' then
+      handle:kill('sigkill')
+      M.finish(id, 'cancelled')
+    end
+  end)
+end
+
 ---@param id number
 ---@return table|nil
 function M.get(id)
@@ -151,5 +200,29 @@ function M.clear_done()
     end
   end
 end
+
+---Defers a function.
+---
+---A seam rather than a direct `vim.defer_fn`, so the escalation can be tested
+---without waiting out the grace period.
+---@param milliseconds number
+---@param fn fun()
+function M._defer(milliseconds, fn)
+  vim.defer_fn(fn, milliseconds)
+end
+
+-- Neovim exiting with work in flight leaves the processes running with nobody
+-- to report to, and the registry does not outlive the session. The escalation
+-- is deliberately not waited for here: there is no later moment to run it in.
+vim.api.nvim_create_autocmd('VimLeavePre', {
+  group = vim.api.nvim_create_augroup('agitate_operations', { clear = true }),
+  callback = function()
+    for id, record in pairs(records) do
+      if LIVE[record.state] then
+        M.cancel(id)
+      end
+    end
+  end,
+})
 
 return M

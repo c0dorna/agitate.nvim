@@ -7,6 +7,8 @@ if not ok then
   error(message, 0)
 end
 
+local operations = require('agitate.operations')
+
 local types_ok, types_or_err = pcall(require, 'agitate.types.http')
 if not types_ok then
   agitate_error.throw(types_or_err)
@@ -110,10 +112,27 @@ end
 ---
 ---@param request HttpRequest The request to perform
 ---@param callback fun(ok: boolean, result: HttpResponse|AgitateError) Completion handler
+---@return number id The operation this request registered, for `operations.cancel`
 function M.request(request, callback)
   local argv = M._build_argv(request)
 
+  -- The label is built from the method and the path, never from the config,
+  -- and the token is not part of the record. DECISIONS #2 keeps it out of argv
+  -- because `/proc` is readable; the record is rendered in a buffer and kept
+  -- for five minutes, so it has to stay out of there too.
+  local id = operations.start({
+    kind = 'http',
+    label = (request.method or 'GET') .. ' ' .. (request.url:gsub('^https://api%.github%.com/', '')),
+    target = request.url,
+  })
+
   local function finish(success, result)
+    -- The record settles here rather than inside the scheduled callback. This
+    -- runs in a fast event context, where `vim.api` is mostly unavailable, but
+    -- the registry only touches Lua tables and the clock, and a record that
+    -- waited for the main loop would read `running` while the editor was busy.
+    operations.finish(id, success and 'done' or 'failed')
+
     vim.schedule(function()
       callback(success, result)
     end)
@@ -162,7 +181,13 @@ function M.request(request, callback)
     finish(false, {
       message = 'service.http -- Error: could not start curl.\n' .. tostring(system_err),
     })
+  else
+    -- On success `pcall` hands back the `vim.system` object in the slot named
+    -- for the error. Keeping it is what makes a cancel possible at all.
+    operations.attach(id, system_err)
   end
+
+  return id
 end
 
 ---Builds a full GitHub API URL from a path.
