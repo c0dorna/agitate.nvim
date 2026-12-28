@@ -148,6 +148,20 @@ describe('service.http', function()
       assert.is_true(captured.result.body.private)
     end)
 
+    -- An issue without a description has a null body, and a pull request GitHub
+    -- is still checking has a null `mergeable`. The default is `vim.NIL`, which
+    -- is truthy, so the first crashed the view and the second read as mergeable.
+    it('reads a null field as nil', function()
+      local path = vim.fn.tempname()
+      vim.fn.writefile({ '{"number":2,"title":"No body","state":"open","body":null,"mergeable":null}' }, path)
+
+      local body = await({ url = 'file://' .. path }).result.body
+
+      assert.is_nil(body.body)
+      assert.is_truthy(vim.tbl_contains(require('agitate.ui.document').render(body), '*No description provided.*'))
+      assert.is_false(require('agitate.core.pr')._plan_merge(body).allowed)
+    end)
+
     it('keeps the raw body available when it is not JSON', function()
       local path = vim.fn.tempname()
       vim.fn.writefile({ 'not json at all' }, path)

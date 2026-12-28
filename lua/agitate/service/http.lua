@@ -149,7 +149,7 @@ function M.request(request, callback)
       })
     end
 
-    local decode_ok, decoded = pcall(vim.json.decode, raw)
+    local decode_ok, decoded = pcall(vim.json.decode, raw, { luanil = { object = true } })
 
     finish(true, {
       status = status,
