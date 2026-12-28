@@ -173,6 +173,44 @@ function M.buffer_directory()
   return vim.fn.isdirectory(directory) == 1 and directory or vim.fn.getcwd()
 end
 
+---Reads git's progress output.
+---
+---git writes progress to stderr, separated with carriage returns rather than
+---newlines, because on a terminal it is overwriting one line. A reader that
+---splits on newlines alone receives a single line that grows for the whole
+---clone and never parses.
+---
+---Returns the last complete update in the text, plus whatever came after it.
+---A chunk that does not end on a separator ends mid-update, and that fragment
+---is handed back so the caller can put it in front of the next read.
+---@param text string A chunk of stderr, possibly with an earlier remainder in front
+---@return string|nil phase The phase git named, such as `Receiving objects`
+---@return number|nil fraction Between 0 and 1
+---@return string remainder The incomplete tail, or an empty string
+function M.parse_git_progress(text)
+  local pieces = vim.split(text, '\r', { plain = true })
+  local remainder = ''
+
+  if not text:match('[\r\n]$') then
+    remainder = table.remove(pieces) or ''
+  end
+
+  local phase, fraction
+
+  for _, piece in ipairs(pieces) do
+    -- Not anchored: git prefixes some updates with `remote:`, and the phase
+    -- name is what follows. `[%a%s]` cannot cross a colon, so the match starts
+    -- at the phase rather than at the prefix.
+    local name, percent = piece:match('(%a[%a%s]-):%s+(%d+)%%')
+
+    if name then
+      phase, fraction = name, tonumber(percent) / 100
+    end
+  end
+
+  return phase, fraction, remainder
+end
+
 ---Runs a git command in the current buffer's repository.
 ---
 ---Merges stdout and stderr, because git reports almost every failure on

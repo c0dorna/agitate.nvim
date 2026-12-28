@@ -42,6 +42,45 @@ describe('util', function()
     end)
   end)
 
+  describe('parse_git_progress', function()
+    it('reads a phase and a fraction from a progress line', function()
+      local phase, fraction = util.parse_git_progress('Receiving objects:  42% (123/456)\r')
+
+      assert.are.equal('Receiving objects', phase)
+      assert.are.equal(0.42, fraction)
+    end)
+
+    it('takes the last update in a chunk of several', function()
+      local _, fraction = util.parse_git_progress('Receiving objects:  10% (1/10)\rReceiving objects:  90% (9/10)\r')
+
+      assert.are.equal(0.9, fraction)
+    end)
+
+    it('keeps an incomplete update as the remainder', function()
+      local phase, fraction, remainder = util.parse_git_progress('Receiving objects:  10% (1/10)\rResolving del')
+
+      assert.are.equal('Receiving objects', phase)
+      assert.are.equal(0.1, fraction)
+      assert.are.equal('Resolving del', remainder)
+    end)
+
+    it('joins an update split across two reads', function()
+      local _, _, remainder = util.parse_git_progress('Resolving deltas:  5')
+      local phase, fraction = util.parse_git_progress(remainder .. '0% (5/10)\r')
+
+      assert.are.equal('Resolving deltas', phase)
+      assert.are.equal(0.5, fraction)
+    end)
+
+    it('reports nothing for output that carries no progress', function()
+      local phase, fraction, remainder = util.parse_git_progress('fatal: repository not found\n')
+
+      assert.is_nil(phase)
+      assert.is_nil(fraction)
+      assert.are.equal('', remainder)
+    end)
+  end)
+
   describe('parse_github_remote', function()
     it('parses an https remote', function()
       local owner, repository = util.parse_github_remote('https://github.com/octocat/hello.git')
