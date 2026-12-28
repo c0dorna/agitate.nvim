@@ -1,5 +1,7 @@
 local M = {}
 
+local scratch = require('agitate.ui.scratch')
+
 ---Renders an issue or pull request, with its comments, into markdown lines.
 ---
 ---Issues and pull requests share this because GitHub gives them the same
@@ -61,23 +63,7 @@ end
 ---@param name string The buffer name
 ---@param lines string[] The contents
 function M.open(name, lines)
-  local buffer = vim.api.nvim_create_buf(false, true)
-
-  vim.api.nvim_set_option_value('bufhidden', 'wipe', { buf = buffer })
-  vim.api.nvim_set_option_value('filetype', 'markdown', { buf = buffer })
-  vim.api.nvim_buf_set_name(buffer, name)
-
-  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
-  -- `nvim_buf_set_lines` marks the buffer changed, so a buffer nobody can
-  -- edit would otherwise sit there showing `[+]`.
-  vim.api.nvim_set_option_value('modified', false, { buf = buffer })
-  vim.api.nvim_set_option_value('modifiable', false, { buf = buffer })
-
-  vim.api.nvim_win_set_buf(0, buffer)
-
-  vim.keymap.set('n', 'q', function()
-    vim.api.nvim_buf_delete(buffer, { force = true })
-  end, { buffer = buffer, nowait = true, silent = true })
+  scratch.show(name, 'markdown', lines)
 end
 
 return M

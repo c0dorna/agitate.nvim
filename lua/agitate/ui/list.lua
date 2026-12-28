@@ -1,5 +1,7 @@
 local M = {}
 
+local scratch = require('agitate.ui.scratch')
+
 local NAMESPACE = vim.api.nvim_create_namespace('agitate_list')
 
 ---Pads a string to a display width, without truncating anything longer.
@@ -53,25 +55,15 @@ end
 ---
 ---@param opts table `{ name = string, entries = table[], keymaps = table<string, fun(entry: table)>, help = string[]|nil }`
 function M.open(opts)
-  local buffer = vim.api.nvim_create_buf(false, true)
-
-  vim.api.nvim_set_option_value('bufhidden', 'wipe', { buf = buffer })
-  vim.api.nvim_set_option_value('filetype', 'agitate-list', { buf = buffer })
-  vim.api.nvim_buf_set_name(buffer, opts.name)
-
   local lines = M.render(opts.entries)
 
   if #lines == 0 then
     lines = { 'Nothing to show.' }
   end
 
-  vim.api.nvim_buf_set_lines(buffer, 0, -1, false, lines)
-  -- `nvim_buf_set_lines` marks the buffer changed, so a buffer nobody can
-  -- edit would otherwise sit there showing `[+]`.
-  vim.api.nvim_set_option_value('modified', false, { buf = buffer })
-  vim.api.nvim_set_option_value('modifiable', false, { buf = buffer })
+  local buffer = scratch.show(opts.name, 'agitate-list', lines)
 
-  vim.api.nvim_win_set_buf(0, buffer)
+  vim.api.nvim_buf_clear_namespace(buffer, NAMESPACE, 0, -1)
 
   if opts.help then
     local virtual_lines = { { { '', 'Comment' } } }
@@ -93,10 +85,6 @@ function M.open(opts)
       end
     end, { buffer = buffer, nowait = true, silent = true })
   end
-
-  vim.keymap.set('n', 'q', function()
-    vim.api.nvim_buf_delete(buffer, { force = true })
-  end, { buffer = buffer, nowait = true, silent = true })
 end
 
 return M
