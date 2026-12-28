@@ -24,6 +24,11 @@ local defaults = {
       remote_protocol = 'https',
     },
   },
+  file = {
+    license = {
+      author = nil,
+    },
+  },
 }
 
 ---@type Config
