@@ -31,10 +31,12 @@ You can easily verify what the commands are and what they do by looking at the
 
 - `:AgitateRepoInit` - Initializes the current directory as a GitHub
   repository.  
-  Uses the repository name provided as an optional argument **_or_** the current
-  directory as the repository name if no argument is provided.
+  Takes `-r` for the repository name and `-u` for the username or organization,
+  in that order if you pass them positionally. Defaults to the current directory
+  name and the configured username.  
   This command basically does what GitHub tells you to do to contribute to a
-  newly created repository.
+  newly created repository. The `origin` remote it adds uses the protocol set by
+  `repo.init.remote_protocol`.
 
 - `:AgitateRepoVisibility` - Change a repository between public and private.  
   Takes `-v` for the visibility (`public` or `private`, required), `-u` for the
@@ -49,6 +51,16 @@ You can easily verify what the commands are and what they do by looking at the
 - `:AgitateBranchCreateCheckoutAndPush` - Create a new branch from the current
   one, checkout to it and push it to the remote repository.  
   Requires the branch name as an argument.
+
+- `:AgitateBranchDelete` - Delete a named branch locally and, when it has one,
+  its remote counterpart.  
+  Takes `-b` for the branch and `-r` for the remote, in that order if you pass
+  them positionally. The branch is required, so calling the command with no
+  arguments is an error rather than a shorthand; the remote defaults to
+  `origin`.  
+  Asks for confirmation first, and offers a force delete for a branch that
+  still holds unmerged commits. It will not delete the branch you are on:
+  check out another one first, then name it.
 
 ## Usage
 
@@ -85,7 +97,7 @@ Install using your favorite package manager, for example [lazy](github.com/folke
 
 ```lua
 use {
-  'paulo-granthon/agitate.nvim',
+  'c0dorna/agitate.nvim',
   config = function()
     require('agitate').setup({
       github_username = '<make sure to set this>',
@@ -115,6 +127,7 @@ require('agitate').setup({
     init = { -- Initializing repositories context
       show_status = false, -- show the status of the repository after initializing it
       first_commit_message = 'first commit', -- message to use when initializing locally
+      remote_protocol = 'https', -- protocol for the `origin` remote: 'https' or 'ssh'
     },
   },
 }
@@ -128,13 +141,14 @@ Features planned for implementation
 - [ ] Branch functions:
 
   - [x] Create a new branch from the current one, checkout to it and push it to remote.
-  - [ ] Delete a branch both locally and from the remote repository.
+  - [x] Delete a branch both locally and from the remote repository.
 
 - [ ] Repository functions:
 
   - [x] Initialize a local repository.
     - [x] Initialize a repository with explicit name parameter
     - [x] Initialize an Organization repository
+    - [x] Choose between an `https` and an `ssh` remote
 
   - [x] Create a new remote repository on GitHub.
     - [x] Create repository with explicit name parameter
