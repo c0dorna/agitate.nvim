@@ -157,6 +157,10 @@ anywhere below.
 - `:AgitatePrApprove` - Approve a pull request. Takes `-n`.  
   No picker and no buffer, since an approval needs no body.
 
+Both read the pull request first and pin the verdict to the commit that is at
+its head, so the notification names what the review landed on. Neither submits
+when that read fails.
+
 #### Issue
 
 Every issue command works out the repository from the `origin` remote, so

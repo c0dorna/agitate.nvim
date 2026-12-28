@@ -558,16 +558,48 @@ end
 ---@param body string|nil
 ---@param finish fun(success: boolean)|nil The editor's completion handler, when a buffer is open
 function M._review(resolved, number, event, body, finish)
-  github.create_review(resolved.token, resolved.owner, resolved.repository, number, { event = event, body = body }, function(review_ok, review)
-    if finish then
-      finish(review_ok)
+  -- The pull request is read first so the verdict can be bound to a commit.
+  -- Without `commit_id` GitHub attaches the review to whatever the head is
+  -- when the request lands, so an approval can end up on commits that were
+  -- pushed after the reviewer read the code. Reading here narrows that to a
+  -- single round trip rather than the length of the review.
+  --
+  -- A failed read is a refusal, not a warning. Submitting an approval without
+  -- knowing what is being approved is the thing this exists to prevent.
+  github.get_pull_request(resolved.token, resolved.owner, resolved.repository, number, function(read_ok, pull)
+    if not read_ok then
+      if finish then
+        finish(false)
+      end
+
+      return agitate_error.throw(pull)
     end
 
-    if not review_ok then
-      return agitate_error.throw(review)
-    end
+    local commit = (pull.head or {}).sha
 
-    vim.notify(REVIEW_SUBMITTED[event] .. ' #' .. number .. '.', vim.log.levels.INFO)
+    github.create_review(
+      resolved.token,
+      resolved.owner,
+      resolved.repository,
+      number,
+      { event = event, body = body, commit_id = commit },
+      function(review_ok, review)
+        if finish then
+          finish(review_ok)
+        end
+
+        if not review_ok then
+          return agitate_error.throw(review)
+        end
+
+        -- The commit comes back from the response where GitHub reports it, so
+        -- the notification names what the review actually landed on rather
+        -- than what was asked for.
+        local landed = review.commit_id or commit
+
+        vim.notify(REVIEW_SUBMITTED[event] .. ' #' .. number .. (landed and ' at ' .. landed:sub(1, 7) or '') .. '.', vim.log.levels.INFO)
+      end
+    )
   end)
 end
 
@@ -598,6 +630,10 @@ function M.Review(optional_parameters)
         -- `raw`, as a comment is: a review has no title, and the title split
         -- would eat the first line of one.
         raw = true,
+        -- An empty buffer reaches the callback rather than being refused by
+        -- the editor, because whether a body is required depends on the
+        -- verdict and only `_plan_review` knows the rule.
+        submit_empty = true,
         help = {
           label .. ' #' .. number .. '. The whole buffer is the review body.',
           'Write the buffer to submit, `:q!` to abandon.',

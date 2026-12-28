@@ -189,7 +189,7 @@ describe('core.pr state', function()
   local http = require('agitate.service.http')
   local core = require('agitate.core.pr')
   local original_request, original_notify, original_options, original_select
-  local captured, notified, response
+  local captured, requests, notified, response, pull_response
 
   before_each(function()
     original_request, original_notify = http.request, vim.notify
@@ -197,8 +197,9 @@ describe('core.pr state', function()
     original_options = require('agitate.config').options
     require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
 
-    captured, notified = nil, ''
+    captured, requests, notified = nil, {}, ''
     response = { status = 200, body = { number = 7, state = 'closed' }, raw = '{}' }
+    pull_response = { status = 200, body = { number = 7, state = 'open', head = { sha = 'abc1234def5678' } }, raw = '{}' }
 
     vim.notify = function(message)
       notified = notified .. tostring(message)
@@ -206,6 +207,14 @@ describe('core.pr state', function()
 
     http.request = function(request, callback)
       captured = request
+      requests[#requests + 1] = request
+
+      -- `github.get` sends no method at all, so a nil one is the read of the
+      -- pull request that the review path makes before it submits.
+      if request.method == nil then
+        return callback(true, pull_response)
+      end
+
       callback(true, response)
     end
   end)
@@ -235,11 +244,15 @@ describe('core.pr state', function()
     assert.is_truthy(notified:find('Unprocessable Entity', 1, true))
   end)
 
+  -- The state answered diverges from the state requested on purpose. With both
+  -- reading `closed`, an implementation that echoed the request would pass.
   it('reports the state GitHub returned rather than asserting the action', function()
+    response = { status = 200, body = { number = 7, state = 'open' }, raw = '{}' }
+
     core.Close({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
 
     assert.is_truthy(notified:find('#7', 1, true))
-    assert.is_truthy(notified:find('closed', 1, true))
+    assert.is_truthy(notified:find('open', 1, true))
   end)
 
   it('submits the chosen verdict with the typed body', function()
@@ -254,7 +267,33 @@ describe('core.pr state', function()
     vim.cmd('write')
 
     assert.is_truthy(captured.url:find('pulls/7/reviews', 1, true))
-    assert.are.same({ event = 'REQUEST_CHANGES', body = 'Needs work' }, captured.body)
+    assert.are.same({ event = 'REQUEST_CHANGES', body = 'Needs work', commit_id = 'abc1234def5678' }, captured.body)
+  end)
+
+  it('refuses a whitespace only review body, naming the verdict', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice('Request changes')
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    vim.api.nvim_buf_set_lines(vim.api.nvim_get_current_buf(), 0, -1, false, { '  ', '\t' })
+    vim.cmd('write')
+
+    assert.are.equal(0, #requests)
+    assert.is_truthy(notified:find('requesting changes', 1, true))
+  end)
+
+  it('submits an empty approval written from the picker', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice('Approve')
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    vim.cmd('write')
+
+    assert.are.same({ event = 'APPROVE', body = '', commit_id = 'abc1234def5678' }, captured.body)
   end)
 
   it('does nothing when the verdict picker is dismissed', function()
@@ -271,7 +310,22 @@ describe('core.pr state', function()
   it('approves with no editor at all', function()
     core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
 
-    assert.are.same({ event = 'APPROVE' }, captured.body)
+    assert.are.same({ event = 'APPROVE', commit_id = 'abc1234def5678' }, captured.body)
+  end)
+
+  it('names the commit the approval landed on', function()
+    core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('abc1234', 1, true))
+  end)
+
+  it('does not approve what it could not read', function()
+    pull_response = { status = 404, body = { message = 'Not Found' }, raw = '{}' }
+
+    core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal(1, #requests)
+    assert.is_truthy(notified:find('Not Found', 1, true))
   end)
 
   it("reports GitHub's refusal of a self approval", function()
