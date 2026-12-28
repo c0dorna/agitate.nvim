@@ -32,8 +32,8 @@ local parse_args = require('agitate.parse_args')
 ---Defaults to the checkout the user is sitting in, so the common case needs no
 ---arguments at all.
 ---@param parameters table<string, string> Parsed arguments
----@return table|nil context `{ owner, repository }`
----@return string|nil reason Why it could not be resolved
+---@param callback fun(context: table|nil, reason: string|nil) Receives
+---`{ owner, repository }`, or nil and why it could not be resolved
 local function context(parameters, callback)
   local options = require('agitate.config').options
 

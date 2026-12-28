@@ -79,7 +79,7 @@ describe('core.branch', function()
 
       local exists = nil
 
-      branch._exists_on_remote('origin', name, function(found)
+      branch._exists_on_remote('origin', name, nil, function(found)
         exists = found
       end)
 
@@ -266,5 +266,49 @@ describe('core.branch', function()
 
       assert.are.equal('scratch-cwd', resolved)
     end)
+  end)
+end)
+
+describe('core.branch directory', function()
+  local branch = require('agitate.core.branch')
+  local util = require('agitate.util')
+  local original_async, original_directory, original_notify
+  local directories, answers
+
+  before_each(function()
+    original_async, original_directory, original_notify = util.git_async, util.buffer_directory, vim.notify
+    directories, answers = {}, 0
+
+    -- A different answer each time it is asked, which is what happens when the
+    -- user moves to a buffer in another repository while a step is running.
+    util.buffer_directory = function()
+      answers = answers + 1
+
+      return '/tmp/repo-' .. answers
+    end
+
+    util.git_async = function(_, opts, callback)
+      directories[#directories + 1] = (opts or {}).directory
+
+      callback({}, true, false)
+
+      return 1
+    end
+
+    vim.notify = function() end
+  end)
+
+  after_each(function()
+    util.git_async, util.buffer_directory, vim.notify = original_async, original_directory, original_notify
+  end)
+
+  -- The checkout can run for seconds. Re-reading the directory for the push
+  -- would push from whichever repository the user happened to be looking at
+  -- when the checkout finished.
+  it('pushes from the repository the checkout ran in', function()
+    branch.CreateCheckoutAndPush('feature')
+
+    assert.are.equal(2, #directories)
+    assert.are.equal(directories[1], directories[2])
   end)
 end)
