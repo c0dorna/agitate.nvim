@@ -15,12 +15,21 @@ function M.CreateCheckoutAndPush(branch_name)
     return agitate_error.throw('core.branch.CreateCheckoutAndPush -- Error: no branch name provided')
   end
 
+  -- Resolved once, for every step. While git was synchronous the checkout and
+  -- the push were one indivisible moment; now the checkout can run for seconds
+  -- and the user is free to move, and re-reading this per step would push from
+  -- whichever repository they happened to be looking at by then.
+  local directory = util.buffer_directory()
+
   -- No `--` here: git rejects it after `-b`. It is added to the `branch` and
   -- `push` invocations below, where it is accepted, so a ref cannot be read as
   -- an option. git itself refuses to create a branch whose name starts with
   -- `-`, and `parse_args` will not accept such a value either, so this is
   -- defence in depth rather than a reachable hole today.
-  util.git_async({ 'checkout', '-b', branch_name }, { label = 'checkout -b ' .. branch_name }, function(checkout_output, checkout_ok, checkout_cancelled)
+  util.git_async({ 'checkout', '-b', branch_name }, {
+    directory = directory,
+    label = 'checkout -b ' .. branch_name,
+  }, function(checkout_output, checkout_ok, checkout_cancelled)
     if not checkout_ok then
       if checkout_cancelled then
         return vim.notify('Cancelled. `' .. branch_name .. '` was not created.', vim.log.levels.INFO)
@@ -35,6 +44,7 @@ function M.CreateCheckoutAndPush(branch_name)
     -- push of a large branch over a slow link was what used to freeze the
     -- editor outright.
     util.git_async({ 'push', '-u', 'origin', '--', branch_name }, {
+      directory = directory,
       label = 'push -u origin ' .. branch_name,
       progress = true,
     }, function(push_output, push_ok, push_cancelled)
@@ -60,9 +70,13 @@ end
 ---fetched will read as absent, which only means the remote delete is skipped.
 ---@param remote string
 ---@param branch string
+---@param directory string|nil The repository to ask, defaulting to the buffer's
 ---@param callback fun(exists: boolean)
-function M._exists_on_remote(remote, branch, callback)
-  util.git_async({ 'rev-parse', '--verify', '--quiet', 'refs/remotes/' .. remote .. '/' .. branch }, { register = false }, function(_, found)
+function M._exists_on_remote(remote, branch, directory, callback)
+  util.git_async({ 'rev-parse', '--verify', '--quiet', 'refs/remotes/' .. remote .. '/' .. branch }, {
+    directory = directory,
+    register = false,
+  }, function(_, found)
     callback(found)
   end)
 end
@@ -135,6 +149,10 @@ function M.Delete(optional_parameters)
 
   local remote = parameters['-r'] or 'origin'
   local requested = parameters['-b']
+  -- Resolved once: the confirmation prompt waits for a human, and everything
+  -- after it must act on the repository the question was asked about.
+  local directory = util.buffer_directory()
+
   util.current_branch(function(current)
     local plan = M._plan_delete(requested, current)
 
@@ -142,7 +160,7 @@ function M.Delete(optional_parameters)
       return agitate_error.throw('core.branch.Delete -- Error: ' .. plan.reason)
     end
 
-    M._exists_on_remote(remote, plan.branch, function(delete_remote)
+    M._exists_on_remote(remote, plan.branch, directory, function(delete_remote)
       -- Deleting a branch discards work that may not exist anywhere else, so
       -- the user confirms before anything is run. `-d` is the safe form and
       -- refuses to drop unmerged commits; forcing is a separate, explicit
@@ -160,6 +178,7 @@ function M.Delete(optional_parameters)
       -- and it also returns an exit status, which the remote deletion below
       -- depends on.
       util.git_async({ 'branch', choice == 2 and '-D' or '-d', '--', plan.branch }, {
+        directory = directory,
         label = 'branch -d ' .. plan.branch,
       }, function(delete_output, delete_ok, delete_cancelled)
         if not delete_ok then
@@ -180,6 +199,7 @@ function M.Delete(optional_parameters)
         -- refuses an unmerged branch, and deleting the remote copy after that
         -- refusal would destroy the only remaining reference to that work.
         util.git_async({ 'push', remote, '--delete', '--', plan.branch }, {
+          directory = directory,
           label = 'push ' .. remote .. ' --delete ' .. plan.branch,
           progress = true,
         }, function(push_output, push_ok, push_cancelled)
@@ -202,7 +222,7 @@ function M.Delete(optional_parameters)
         end)
       end)
     end)
-  end)
+  end, directory)
 end
 
 return M

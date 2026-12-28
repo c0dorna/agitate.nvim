@@ -143,9 +143,8 @@ end
 ---The contract is `service.http`'s, which is already written down: the
 ---callback fires exactly once, always through `vim.schedule`, and `ok` is
 ---false when the process failed to start or died, not when git merely
----disagreed with you. The result shape matches the synchronous `M.git`, so a
----caller reads the same two values either way, with a third that says the
----user cancelled.
+---disagreed with you. The first two values are the output and the result; the
+---third says the user cancelled.
 ---
 ---@param argv string[] The git arguments, without `git` itself
 ---@param opts table|nil `{ directory, label, target, progress, register, env }`
@@ -171,8 +170,12 @@ function M.git_async(argv, opts, callback)
 
   -- git suppresses progress entirely when stderr is not a terminal, and under
   -- `vim.system` it never is, so asking for it is the only way to get any.
+  --
+  -- Placed right after the subcommand rather than appended. Every push ends in
+  -- `--` and a ref, and git reads everything after `--` as a refspec, so an
+  -- appended flag asks to push a branch called `--progress`.
   if opts.progress then
-    command[#command + 1] = '--progress'
+    table.insert(command, 5, '--progress')
   end
 
   local id = nil
@@ -212,7 +215,10 @@ function M.git_async(argv, opts, callback)
       end
     end,
   }, function(completed)
-    local ok = completed.code == 0
+    -- The signal is read as well as the code. A killed process arrives with
+    -- `code = 0` and the signal carrying the reason, so reading the code alone
+    -- records a cancelled operation as one that finished.
+    local ok = completed.code == 0 and (completed.signal == nil or completed.signal == 0)
     local cancelled = false
 
     if id then
@@ -228,13 +234,20 @@ function M.git_async(argv, opts, callback)
       -- Split on carriage returns too: progress arrives separated by them, and
       -- a newline-only split would hand back one line the width of the clone.
       for _, line in ipairs(vim.split(stream or '', '[\r\n]')) do
-        if line ~= '' then
+        -- Progress updates are dropped from what the caller receives. They are
+        -- already on the record, where the view shows them, and a failed push
+        -- would otherwise hand back dozens of percentages with the one line
+        -- that explains the failure buried at the end of a notification.
+        if line ~= '' and not (opts.progress and line:match('(%a[%a%s]-):%s+(%d+)%%')) then
           lines[#lines + 1] = line
         end
       end
     end
 
-    report(lines, ok and not cancelled, cancelled)
+    -- A success that lands inside the cancel window stays a success: the work
+    -- happened, and telling the user their branch was not pushed when it was
+    -- is worse than a cancel that arrived too late to matter.
+    report(lines, ok, not ok and cancelled)
   end)
 
   if not system_ok then
@@ -257,7 +270,8 @@ end
 ---Sequential steps were a `for` loop while git was synchronous. Asynchronously
 ---they have to chain, because each one depends on the last having finished:
 ---`git commit` before `git branch -M main` before `git push`.
----@param steps string[][] The argument vectors, in order
+---@param steps string[][] The argument vectors, in order. A step may carry an
+---`opts` field of its own, merged over the shared options for that step alone.
 ---@param opts table|nil Passed to each call, as `git_async` takes it
 ---@param callback fun(ok: boolean, step: string[]|nil, output: string[]|nil, cancelled: boolean|nil)
 function M.git_sequence(steps, opts, callback)
@@ -266,7 +280,14 @@ function M.git_sequence(steps, opts, callback)
       return callback(true)
     end
 
-    M.git_async(steps[index], opts, function(output, ok, cancelled)
+    -- A step may carry its own options alongside its arguments, merged over
+    -- the shared ones. `git push` reports progress and `git init` has no such
+    -- flag, so one value for the whole sequence can only be wrong for one of
+    -- them. `list_extend` copies the array part only, so the key never reaches
+    -- the argument vector.
+    local step_opts = steps[index].opts and vim.tbl_extend('force', opts or {}, steps[index].opts) or opts
+
+    M.git_async(steps[index], step_opts, function(output, ok, cancelled)
       if not ok then
         return callback(false, steps[index], output, cancelled)
       end
@@ -365,18 +386,21 @@ end
 ---Returns nil in a detached HEAD or outside a repository, where there is no
 ---branch name to report.
 ---@param callback fun(branch: string|nil)
-function M.current_branch(callback)
+---@param directory string|nil The repository to read, defaulting to the buffer's.
+---Passed by a command that resolved its repository once, so every step of it
+---reads the same one however long the user takes over a confirmation.
+function M.current_branch(callback, directory)
   -- `symbolic-ref` rather than `rev-parse --abbrev-ref HEAD`. The latter exits
   -- 128 on an unborn branch, so a freshly initialised repository reported no
   -- branch even though it plainly has one checked out. `symbolic-ref` answers
   -- from the ref itself, so it works before the first commit, and still exits
   -- non-zero on a detached HEAD, which is the case that genuinely has none.
   --
-  -- Resolved through git in the buffer's repository rather than the working
-  -- directory. Calling git straight from the cwd read the wrong repository
-  -- whenever the two had drifted apart. Unregistered, for the same reason
-  -- `origin_repository` is.
-  M.git_async({ 'symbolic-ref', '--short', '--quiet', 'HEAD' }, { register = false }, function(output, ok)
+  -- Resolved through git in the given repository, or the buffer's, rather than
+  -- the working directory. Calling git straight from the cwd read the wrong
+  -- repository whenever the two had drifted apart. Unregistered, for the same
+  -- reason `origin_repository` is.
+  M.git_async({ 'symbolic-ref', '--short', '--quiet', 'HEAD' }, { directory = directory, register = false }, function(output, ok)
     if not ok or not output[1] or output[1] == '' then
       return callback(nil)
     end
