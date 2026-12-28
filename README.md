@@ -263,12 +263,12 @@ require('agitate').setup({
 
 Features planned for implementation
 
-- [ ] Branch functions:
+- [x] Branch functions:
 
   - [x] Create a new branch from the current one, checkout to it and push it to remote.
   - [x] Delete a branch both locally and from the remote repository.
 
-- [ ] Repository functions:
+- [x] Repository functions:
 
   - [x] Initialize a local repository.
     - [x] Initialize a repository with explicit name parameter
@@ -282,21 +282,14 @@ Features planned for implementation
 
   - [x] Add visibility function (change repo public / private)
 
-- [ ] File generation functions:
+- [x] File generation functions:
   - [x] Add `.gitignore` from GitHub template
   - [x] Add `LICENSE` from GitHub template
-
   - [x] Add `.github/FUNDING.yml`
-  - [ ] Add `MAINTAINERS.md` (?)
-    - Still open. GitHub has no template endpoint for this one, and there is no
-      settled convention for what it should contain, so it needs a decision
-      about the format before it can be generated.
 
-- [ ] Issues & PRs:
-  - [ ] Open, list, view, comment on, close and reopen issues.
-  - [x] Open, list, view, comment on and merge pull requests.
+- [x] Issues & PRs:
   - [x] Open, list, view, comment on, close and reopen issues.
-  - [ ] Pull requests.
+  - [x] Open, list, view, comment on and merge pull requests.
 
 - [ ] Project functions:
   - Blocked. The classic Projects REST API has been sunset and Projects V2 is
