@@ -42,6 +42,13 @@ function M.setup()
   else
     agitate_error.throw(issue_or_err)
   end
+
+  local op_ok, op_or_err = pcall(require, 'agitate.api.op')
+  if op_ok then
+    op_or_err.setup()
+  else
+    agitate_error.throw(op_or_err)
+  end
 end
 
 return M

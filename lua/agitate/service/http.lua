@@ -7,6 +7,8 @@ if not ok then
   error(message, 0)
 end
 
+local operations = require('agitate.operations')
+
 local types_ok, types_or_err = pcall(require, 'agitate.types.http')
 if not types_ok then
   agitate_error.throw(types_or_err)
@@ -110,10 +112,42 @@ end
 ---
 ---@param request HttpRequest The request to perform
 ---@param callback fun(ok: boolean, result: HttpResponse|AgitateError) Completion handler
+---@return number id The operation this request registered, for `operations.cancel`
 function M.request(request, callback)
   local argv = M._build_argv(request)
 
+  -- The label is built from the method and the path, never from the config.
+  -- The token stays out of argv because `/proc/<pid>/cmdline` is world
+  -- readable while the request is open, and it stays out of the record for the
+  -- same kind of reason: a record is rendered in a buffer and kept for five
+  -- minutes.
+  --
+  -- No target. The only URL known here is the API endpoint, and opening that
+  -- in a browser shows raw JSON at best and an authentication wall at worst,
+  -- so the view says there is nothing to open rather than offering that.
+  local id = operations.start({
+    kind = 'http',
+    label = (request.method or 'GET') .. ' ' .. (request.url:gsub('^https://api%.github%.com/', '')),
+  })
+
   local function finish(success, result)
+    -- The record settles here rather than inside the scheduled callback. This
+    -- runs in a fast event context, where `vim.api` is mostly unavailable, but
+    -- the registry only touches Lua tables and the clock, and a record that
+    -- waited for the main loop would read `running` while the editor was busy.
+    local record = operations.get(id)
+    local cancelled = record ~= nil and (record.state == 'cancelling' or record.state == 'cancelled')
+
+    operations.finish(id, success and 'done' or 'failed')
+
+    -- A cancelled request reaches its caller through the failure path, because
+    -- that is the only path a dead process has. The flag is what lets the
+    -- caller tell the two apart, so a cancel the user asked for is not
+    -- reported to them as an error.
+    if cancelled and not success and type(result) == 'table' then
+      result = { message = 'Cancelled.', cancelled = true }
+    end
+
     vim.schedule(function()
       callback(success, result)
     end)
@@ -151,6 +185,10 @@ function M.request(request, callback)
 
     local decode_ok, decoded = pcall(vim.json.decode, raw, { luanil = { object = true } })
 
+    -- Recorded so the view has something to show. A request writes nothing
+    -- until it is done, so this is the only moment its output exists.
+    operations.append_output(id, raw)
+
     finish(true, {
       status = status,
       body = decode_ok and decoded or nil,
@@ -162,7 +200,13 @@ function M.request(request, callback)
     finish(false, {
       message = 'service.http -- Error: could not start curl.\n' .. tostring(system_err),
     })
+  else
+    -- On success `pcall` hands back the `vim.system` object in the slot named
+    -- for the error. Keeping it is what makes a cancel possible at all.
+    operations.attach(id, system_err)
   end
+
+  return id
 end
 
 ---Builds a full GitHub API URL from a path.

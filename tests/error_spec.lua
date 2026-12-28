@@ -68,4 +68,21 @@ describe('error', function()
       assert.is_truthy(notifications[1].message:find('Unhandled error at', 1, true))
     end)
   end)
+
+  describe('throw', function()
+    it('reports a cancellation at info level, not as an error', function()
+      local original = vim.notify
+      local level
+
+      vim.notify = function(_, notified_level)
+        level = notified_level
+      end
+
+      require('agitate.error').throw({ message = 'Cancelled.', cancelled = true })
+
+      vim.notify = original
+
+      assert.are.equal(vim.log.levels.INFO, level)
+    end)
+  end)
 end)

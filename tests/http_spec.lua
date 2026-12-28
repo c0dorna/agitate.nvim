@@ -203,3 +203,170 @@ describe('service.http', function()
     end)
   end)
 end)
+
+describe('service.http registration', function()
+  local http = require('agitate.service.http')
+  local operations = require('agitate.operations')
+  local original_system, original_defer
+  local on_exit, killed, start_fails
+
+  before_each(function()
+    original_system, original_defer = vim.system, operations._defer
+    killed, on_exit, start_fails = {}, nil, false
+
+    -- The escalation runs at once, so the two signals are observable without
+    -- waiting out the grace period.
+    operations._defer = function(_, fn)
+      fn()
+    end
+
+    vim.system = function(_, _, callback)
+      if start_fails then
+        error('no such executable')
+      end
+
+      on_exit = callback
+
+      -- The table identity is bound at spawn, not read at kill time. A handle
+      -- from an earlier test is still live, and reading the upvalue would have
+      -- it writing into whichever test is running now.
+      local log = killed
+
+      return {
+        kill = function(_, signal)
+          log[#log + 1] = signal
+        end,
+      }
+    end
+  end)
+
+  after_each(function()
+    vim.system, operations._defer = original_system, original_defer
+  end)
+
+  it('registers a running operation and hands back its id', function()
+    local id = http.request({ url = 'https://api.github.com/user', token = 'secret' }, function() end)
+
+    assert.are.equal('running', operations.get(id).state)
+    assert.is_truthy(operations.get(id).label:find('user', 1, true))
+  end)
+
+  it('never keeps the token in the record', function()
+    local id = http.request({ url = 'https://api.github.com/user', token = 'ghp_secret', body = { a = 1 } }, function() end)
+    local record = operations.get(id)
+
+    -- Asserted field by field. A `vim.inspect` of the whole record passes
+    -- trivially while `vim.system` is a stub, so it would not catch a future
+    -- change that put the token in the label or in the retry inputs.
+    assert.is_nil(record.label:find('ghp_secret', 1, true))
+    assert.is_nil(record.target)
+    assert.is_nil(record.inputs)
+  end)
+
+  it('records the response body as the operation output', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    on_exit({ code = 0, stdout = '{"login":"acme"}\n200', stderr = '' })
+
+    assert.are.equal('{"login":"acme"}', operations.get(id).output[1])
+  end)
+
+  it('marks a cancelled request as cancelled rather than as an error', function()
+    local reported
+
+    local id = http.request({ url = 'https://api.github.com/user' }, function(_, result)
+      reported = result
+    end)
+
+    operations.cancel(id)
+    on_exit({ signal = 15, code = nil, stdout = '', stderr = '' })
+    vim.wait(50, function()
+      return reported ~= nil
+    end)
+
+    assert.is_true(reported.cancelled)
+  end)
+
+  it('sends one sigterm however many times a cancel is asked for', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    operations._defer = function() end
+    operations.cancel(id)
+    operations.cancel(id)
+
+    assert.are.same({ 'sigterm' }, killed)
+  end)
+
+  it('finishes the record when the request completes', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    on_exit({ code = 0, stdout = '{}\n200', stderr = '' })
+
+    assert.are.equal('done', operations.get(id).state)
+  end)
+
+  it('marks the record failed when curl exits badly', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    on_exit({ code = 7, stdout = '', stderr = 'could not connect' })
+
+    assert.are.equal('failed', operations.get(id).state)
+  end)
+
+  it('marks the record failed when curl cannot start', function()
+    start_fails = true
+
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    assert.are.equal('failed', operations.get(id).state)
+  end)
+
+  it('escalates a cancel from sigterm to sigkill', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    operations.cancel(id)
+
+    assert.are.same({ 'sigterm', 'sigkill' }, killed)
+    assert.are.equal('cancelled', operations.get(id).state)
+  end)
+
+  it('reports a cancelled request as cancelled, not as a failure', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    operations.cancel(id)
+    -- curl exits because it was killed, and reports it the way any kill reads.
+    on_exit({ signal = 15, code = nil, stdout = '', stderr = '' })
+
+    assert.are.equal('cancelled', operations.get(id).state)
+  end)
+
+  it('does not escalate when the process has already gone', function()
+    local escalate
+
+    operations._defer = function(_, fn)
+      escalate = fn
+    end
+
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    operations.cancel(id)
+    on_exit({ signal = 15, code = nil, stdout = '', stderr = '' })
+    escalate()
+
+    assert.are.same({ 'sigterm' }, killed)
+    assert.are.equal('cancelled', operations.get(id).state)
+  end)
+
+  it('kills what is still running when Neovim leaves', function()
+    local id = http.request({ url = 'https://api.github.com/user' }, function() end)
+
+    vim.api.nvim_exec_autocmds('VimLeavePre', {})
+
+    assert.are.equal('cancelled', operations.get(id).state)
+    -- `SIGTERM` is what exit can actually deliver. The escalation is scheduled
+    -- like any other deferred function and never runs, because the event loop
+    -- is on its way out; here it fires only because the spec's `_defer` is
+    -- immediate.
+    assert.are.equal('sigterm', killed[1])
+  end)
+end)
