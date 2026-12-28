@@ -70,8 +70,10 @@ context and the action. Example:
 
 - **Repo**: Actions that affect the repository as a whole.
 - **Branch**: Actions that affect the branches of the repository.
+- **File**: Generates the files a repository is expected to carry.
 - **Pr**: Actions on the pull requests of the repository.
 - **Issue**: Actions on the issues of the repository.
+- **Op**: What Agitate itself has in flight.
 
 You can easily verify what the commands are and what they do by looking at the
 [files in the `api` directory](./lua/agitate/api). But here's a quick overview:
@@ -198,6 +200,17 @@ and repository anywhere below.
   Asks for confirmation first, and offers a force delete for a branch that
   still holds unmerged commits. It will not delete the branch you are on:
   check out another one first, then name it.
+
+#### Op
+
+- `:AgitateOpList` - List what Agitate has in flight, and what it finished in
+  the last five minutes.  
+  In the list: `<CR>` shows what an operation has written, `x` cancels, `r`
+  retries, `o` opens what it concerns, `C` forgets the finished ones and `q`
+  quits.  
+  Running work shows how long it has been going, finished work how long before
+  the record is forgotten. A request shows no progress bar: GitHub reports no
+  progress for one, so a bar would be a guess.
 
 ## Usage
 
