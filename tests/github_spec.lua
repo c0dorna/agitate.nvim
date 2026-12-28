@@ -111,6 +111,30 @@ describe('service.github', function()
     end)
   end)
 
+  describe('capture_header', function()
+    it('asks the transport for the header the caller named', function()
+      respond_with(true, { status = 200, body = { login = 'octocat' }, raw = '{}' })
+
+      github.call({ path = 'user', capture_header = 'x-oauth-scopes' }, 'read your account', 200, function() end)
+
+      assert.are.equal('x-oauth-scopes', captured_request.capture_header)
+    end)
+
+    -- The captured header lives on the response, and `call` otherwise hands
+    -- back only the decoded body, so a caller that asked for one could never
+    -- read it.
+    it('hands the whole response back as a third value', function()
+      respond_with(true, { status = 200, body = { login = 'octocat' }, raw = '{}', captured = 'repo, gist' })
+
+      local seen
+      github.call({ path = 'user' }, 'read your account', 200, function(_, _, response)
+        seen = response
+      end)
+
+      assert.are.equal('repo, gist', seen.captured)
+    end)
+  end)
+
   describe('is_organization', function()
     it('treats 200 as an organization', function()
       respond_with(true, { status = 200, body = { login = 'acme' }, raw = '{}' })

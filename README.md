@@ -222,6 +222,17 @@ and repository anywhere below.
   what you run after rotating it or unlocking your password manager. It reports
   which source answered and never prints the token itself.
 
+### Health
+
+`:checkhealth agitate` reports whether Agitate can do its job: the editor
+version, `curl` and `git`, vim-fugitive, whether a token resolved and from
+where, what scopes it carries, the login, and whether the current directory has
+an `origin` Agitate understands.
+
+Resolving the token and the login is not instant, so on a cold cache those lines
+read as pending and their answers arrive as notifications. Both are cached for
+the session, so a second run reports everything in place.
+
 ## Usage
 
 You can use the commands directly from the command line, but it is recommended

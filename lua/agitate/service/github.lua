@@ -65,15 +65,16 @@ end
 ---status, otherwise explain what went wrong. Sharing that keeps the handling
 ---in one place rather than repeating it once per endpoint.
 ---
----@param request table `{ path = string, method = string|nil, body = table|nil }`
+---@param request table `{ path, method, body, capture_header }`, as `http.request` takes them
 ---@param action string What was being attempted, phrased to follow "could not"
 ---@param expected number The status that means success
----@param callback fun(ok: boolean, result: table|AgitateError) Completion handler
+---@param callback fun(ok: boolean, result: table|AgitateError, response: HttpResponse|nil) Completion handler
 function M.call(request, action, expected, callback)
   http.request({
     url = http.github_url(request.path),
     method = request.method,
     body = request.body,
+    capture_header = request.capture_header,
   }, function(request_ok, response)
     if not request_ok then
       return callback(false, response)
@@ -89,7 +90,10 @@ function M.call(request, action, expected, callback)
       return callback(false, { message = 'service.github -- Error: expected JSON from `' .. request.path .. '`.\nRaw response: ' .. response.raw })
     end
 
-    callback(true, response.body)
+    -- The response rides along as a third value for the callers that asked for
+    -- a header: `capture_header` puts it on the response, and the body alone
+    -- would leave it unreachable.
+    callback(true, response.body, response)
   end)
 end
 
