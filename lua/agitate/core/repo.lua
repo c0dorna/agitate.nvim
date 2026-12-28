@@ -206,7 +206,9 @@ function M.Init(optional_parameters)
     { 'commit', '-m', commit_message },
     { 'branch', '-M', 'main' },
     { 'remote', 'add', 'origin', util.build_github_remote_url(github_username, github_repository_name, protocol) },
-    { 'push', '-u', 'origin', 'main' },
+    -- The one step that can take a while, so the only one that asks for
+    -- progress. `git init` and `git add` have no such flag.
+    { 'push', '-u', 'origin', 'main', opts = { progress = true } },
   }
 
   -- Explicitly the working directory, not the buffer's. `Init` initialises the
