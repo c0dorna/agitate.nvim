@@ -1,5 +1,25 @@
 describe('util', function()
   local util = require('agitate.util')
+
+  ---Runs an asynchronous call and waits for its callback.
+  ---
+  ---The callbacks fire through `vim.schedule`, so a spec that read the result
+  ---straight after the call would read it before it existed.
+  ---@param fn fun(callback: fun(...))
+  ---@return any ...
+  local function settled(fn)
+    local result = nil
+
+    fn(function(...)
+      result = { ... }
+    end)
+
+    vim.wait(2000, function()
+      return result ~= nil
+    end)
+
+    return unpack(result or {})
+  end
   describe('flatten_table', function()
     it('joins lines with a single space and no leading space', function()
       assert.are.equal('one two three', util.flatten_table({ 'one', 'two', 'three' }))
@@ -151,7 +171,7 @@ describe('util', function()
 
     it('reads the owner and repository from an https origin', function()
       with_origin('https://github.com/octocat/hello.git', function()
-        local owner, repository = util.origin_repository()
+        local owner, repository = settled(util.origin_repository)
 
         assert.are.equal('octocat', owner)
         assert.are.equal('hello', repository)
@@ -160,7 +180,7 @@ describe('util', function()
 
     it('reads them from an ssh origin', function()
       with_origin('git@github.com:octocat/hello.git', function()
-        local owner, repository = util.origin_repository()
+        local owner, repository = settled(util.origin_repository)
 
         assert.are.equal('octocat', owner)
         assert.are.equal('hello', repository)
@@ -169,13 +189,13 @@ describe('util', function()
 
     it('returns nil when origin is not a GitHub remote', function()
       with_origin('https://gitlab.com/octocat/hello.git', function()
-        assert.is_nil(util.origin_repository())
+        assert.is_nil(settled(util.origin_repository))
       end)
     end)
 
     it('returns nil when there is no origin at all', function()
       with_origin(nil, function()
-        assert.is_nil(util.origin_repository())
+        assert.is_nil(settled(util.origin_repository))
       end)
     end)
   end)
@@ -247,13 +267,13 @@ describe('util', function()
 
     it('reports the checked out branch', function()
       in_repository('trunk', function()
-        assert.are.equal('trunk', util.current_branch())
+        assert.are.equal('trunk', settled(util.current_branch))
       end)
     end)
 
     it('reports a branch whose name contains slashes', function()
       in_repository('feature/nested/name', function()
-        assert.are.equal('feature/nested/name', util.current_branch())
+        assert.are.equal('feature/nested/name', settled(util.current_branch))
       end)
     end)
 
@@ -267,7 +287,7 @@ describe('util', function()
       vim.fn.system({ 'git', '-C', directory, 'init', '-b', 'trunk' })
       vim.fn.chdir(directory)
 
-      local name = util.current_branch()
+      local name = settled(util.current_branch)
 
       vim.fn.chdir(previous)
       vim.fn.delete(directory, 'rf')
@@ -282,7 +302,7 @@ describe('util', function()
       vim.fn.mkdir(directory, 'p')
       vim.fn.chdir(directory)
 
-      local name = util.current_branch()
+      local name = settled(util.current_branch)
 
       vim.fn.chdir(previous)
       vim.fn.delete(directory, 'rf')
@@ -367,13 +387,35 @@ describe('util', function()
       return directory
     end
 
+    ---Drives `git_async` to completion, so these cases read sequentially.
+    ---
+    ---They exercise the real git, one command after another, and each depends
+    ---on the one before it having finished.
+    ---@param argv string[]
+    ---@param directory string|nil
+    ---@return string[] output
+    ---@return boolean ok
+    local function git(argv, directory)
+      local output, ok = nil, nil
+
+      require('agitate.util').git_async(argv, { directory = directory, register = false }, function(lines, succeeded)
+        output, ok = lines, succeeded
+      end)
+
+      vim.wait(5000, function()
+        return ok ~= nil
+      end)
+
+      return output or {}, ok == true
+    end
+
     it('reports success and failure', function()
       local directory = repository('main')
 
-      local _, ok = util.git({ 'rev-parse', 'HEAD' }, directory)
+      local _, ok = git({ 'rev-parse', 'HEAD' }, directory)
       assert.is_true(ok)
 
-      local output, failed = util.git({ 'branch', '-d', 'no-such-branch' }, directory)
+      local output, failed = git({ 'branch', '-d', 'no-such-branch' }, directory)
       assert.is_false(failed)
       -- git writes this to stderr, which a stdout-only runner would have lost.
       assert.is_truthy(table.concat(output, '\n'):lower():find('not found'))
@@ -382,7 +424,7 @@ describe('util', function()
     it('runs in the directory it is given', function()
       local directory = repository('given-repo')
 
-      local output, ok = util.git({ 'symbolic-ref', '--short', 'HEAD' }, directory)
+      local output, ok = git({ 'symbolic-ref', '--short', 'HEAD' }, directory)
 
       assert.is_true(ok)
       assert.are.equal('given-repo', output[1])

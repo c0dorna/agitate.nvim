@@ -77,23 +77,33 @@ local BLOCKED_STATES = {
 ---@param parameters table<string, string>
 ---@return table|nil context
 ---@return string|nil reason
-local function context(parameters)
+local function context(parameters, callback)
   local options = require('agitate.config').options
   local token = options.github_access_token
 
   if not token then
-    return nil, 'undefined GitHub access token'
+    return callback(nil, 'undefined GitHub access token')
   end
 
-  local origin_owner, origin_repository = util.origin_repository()
-  local owner = parameters['-u'] or origin_owner or options.github_username
-  local repository = parameters['-r'] or origin_repository
-
-  if not owner or not repository then
-    return nil, 'could not determine which repository to use.' .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
+  -- Nothing to learn from the remote when both are named, and reading it
+  -- anyway runs git outside a checkout for no answer.
+  if parameters['-u'] and parameters['-r'] then
+    return callback({ token = token, owner = parameters['-u'], repository = parameters['-r'] })
   end
 
-  return { token = token, owner = owner, repository = repository }
+  util.origin_repository(function(origin_owner, origin_repository)
+    local owner = parameters['-u'] or origin_owner or options.github_username
+    local repository = parameters['-r'] or origin_repository
+
+    if not owner or not repository then
+      return callback(
+        nil,
+        'could not determine which repository to use.' .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
+      )
+    end
+
+    callback({ token = token, owner = owner, repository = repository })
+  end)
 end
 
 ---Parses arguments and resolves the context, reporting either failure.
@@ -114,13 +124,13 @@ local function prepare(flags, optional_parameters, command, callback)
     return agitate_error.throw(command .. ' -- Error: unrecognised arguments: ' .. table.concat(leftover, ' '))
   end
 
-  local resolved, reason = context(parameters)
+  context(parameters, function(resolved, reason)
+    if not resolved then
+      return agitate_error.throw(command .. ' -- Error: ' .. reason)
+    end
 
-  if not resolved then
-    return agitate_error.throw(command .. ' -- Error: ' .. reason)
-  end
-
-  callback(resolved, parameters)
+    callback(resolved, parameters)
+  end)
 end
 
 ---Reads a pull request number, reporting anything that is not one.
@@ -250,12 +260,26 @@ function M.Create(optional_parameters)
   -- order, so declaring the base first made `:AgitatePrCreate feature` set the
   -- base to `feature` and open the pull request in the opposite direction.
   prepare({ '-H', '-B', '-u', '-r' }, optional_parameters, 'core.pr.Create', function(resolved, parameters)
-    local head = parameters['-H'] or util.current_branch()
-
-    if not head then
-      return agitate_error.throw('core.pr.Create -- Error: could not determine the branch to open from. Pass `-H`.')
+    if parameters['-H'] then
+      return M._create(resolved, parameters, parameters['-H'])
     end
 
+    util.current_branch(function(branch)
+      if not branch then
+        return agitate_error.throw('core.pr.Create -- Error: could not determine the branch to open from. Pass `-H`.')
+      end
+
+      M._create(resolved, parameters, branch)
+    end)
+  end)
+end
+
+---Opens the editor for a new pull request, with the head already resolved.
+---@param resolved table
+---@param parameters table<string, string>
+---@param head string
+function M._create(resolved, parameters, head)
+  do
     ---Strips an `owner:` prefix that names this repository's own owner.
     ---
     ---GitHub accepts a qualified head such as `octocat:feature` for a cross
@@ -331,7 +355,7 @@ function M.Create(optional_parameters)
 
       compose(repository.default_branch)
     end)
-  end)
+  end
 end
 
 ---List the pull requests of a repository

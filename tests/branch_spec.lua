@@ -1,6 +1,23 @@
 describe('core.branch', function()
   local branch = require('agitate.core.branch')
 
+  ---Runs an asynchronous call and waits for its callback.
+  ---@param fn fun(callback: fun(...))
+  ---@return any ...
+  local function settled(fn)
+    local result = nil
+
+    fn(function(...)
+      result = { ... }
+    end)
+
+    vim.wait(2000, function()
+      return result ~= nil
+    end)
+
+    return unpack(result or {})
+  end
+
   describe('plan_delete', function()
     it('deletes the branch that was asked for', function()
       local plan = branch._plan_delete('feature', 'main')
@@ -60,10 +77,42 @@ describe('core.branch', function()
     it('is false for a branch that does not exist', function()
       local name = 'agitate-absent-' .. vim.fn.sha256(tostring(vim.uv.hrtime())):sub(1, 12)
 
-      assert.is_false(branch._exists_on_remote('origin', name))
+      local exists = nil
+
+      branch._exists_on_remote('origin', name, function(found)
+        exists = found
+      end)
+
+      vim.wait(2000, function()
+        return exists ~= nil
+      end)
+
+      assert.is_false(exists)
     end)
   end)
   describe('git', function()
+    ---Drives `git_async` to completion, so these cases read sequentially.
+    ---
+    ---They exercise the real git, one command after another, and each depends
+    ---on the one before it having finished.
+    ---@param argv string[]
+    ---@param directory string|nil
+    ---@return string[] output
+    ---@return boolean ok
+    local function git(argv, directory)
+      local output, ok = nil, nil
+
+      require('agitate.util').git_async(argv, { directory = directory, register = false }, function(lines, succeeded)
+        output, ok = lines, succeeded
+      end)
+
+      vim.wait(5000, function()
+        return ok ~= nil
+      end)
+
+      return output or {}, ok == true
+    end
+
     ---Creates a repository with one commit and moves into it.
     local function in_repository(body)
       local previous = vim.fn.getcwd()
@@ -97,10 +146,10 @@ describe('core.branch', function()
 
     it('reports success and failure through its second return value', function()
       in_repository(function()
-        local _, ok = require('agitate.util').git({ 'rev-parse', 'HEAD' })
+        local _, ok = git({ 'rev-parse', 'HEAD' })
         assert.is_true(ok)
 
-        local output, failed = require('agitate.util').git({ 'branch', '-d', 'no-such-branch' })
+        local output, failed = git({ 'branch', '-d', 'no-such-branch' })
         assert.is_false(failed)
         assert.is_true(#output > 0)
         -- git writes this to stderr, which `systemlist` did not capture, so the
@@ -114,13 +163,13 @@ describe('core.branch', function()
     -- command, so a branch named `topic|qall` quit Neovim on delete.
     it('handles a ref containing a pipe as one argument', function()
       in_repository(function()
-        local _, created = require('agitate.util').git({ 'branch', 'topic|qall' })
+        local _, created = git({ 'branch', 'topic|qall' })
         assert.is_true(created)
 
-        local _, deleted = require('agitate.util').git({ 'branch', '-D', 'topic|qall' })
+        local _, deleted = git({ 'branch', '-D', 'topic|qall' })
         assert.is_true(deleted)
 
-        local _, gone = require('agitate.util').git({ 'rev-parse', '--verify', '--quiet', 'refs/heads/topic|qall' })
+        local _, gone = git({ 'rev-parse', '--verify', '--quiet', 'refs/heads/topic|qall' })
         assert.is_false(gone)
       end)
     end)
@@ -129,10 +178,10 @@ describe('core.branch', function()
     -- refusing here the gate would silently open.
     it('refuses to delete an unmerged branch without force', function()
       in_repository(function()
-        require('agitate.util').git({ 'checkout', '-b', 'unmerged' })
+        git({ 'checkout', '-b', 'unmerged' })
         vim.fn.writefile({ 'work' }, 'work.txt')
-        require('agitate.util').git({ 'add', 'work.txt' })
-        require('agitate.util').git({
+        git({ 'add', 'work.txt' })
+        git({
           '-c',
           'user.name=agitate tests',
           '-c',
@@ -142,12 +191,12 @@ describe('core.branch', function()
           'work',
           '--no-gpg-sign',
         })
-        require('agitate.util').git({ 'checkout', 'main' })
+        git({ 'checkout', 'main' })
 
-        local _, safe = require('agitate.util').git({ 'branch', '-d', 'unmerged' })
+        local _, safe = git({ 'branch', '-d', 'unmerged' })
         assert.is_false(safe)
 
-        local _, forced = require('agitate.util').git({ 'branch', '-D', 'unmerged' })
+        local _, forced = git({ 'branch', '-D', 'unmerged' })
         assert.is_true(forced)
       end)
     end)
@@ -193,7 +242,7 @@ describe('core.branch', function()
       -- behind and decides the repository for every spec after this.
       vim.api.nvim_set_current_buf(vim.fn.bufadd(buffer_repo .. '/file.txt'))
 
-      local resolved = require('agitate.util').current_branch()
+      local resolved = settled(require('agitate.util').current_branch)
 
       vim.api.nvim_set_current_buf(previous_buffer)
       vim.fn.chdir(previous_cwd)
@@ -210,7 +259,7 @@ describe('core.branch', function()
       vim.fn.chdir(directory)
       vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(false, true))
 
-      local resolved = require('agitate.util').current_branch()
+      local resolved = settled(require('agitate.util').current_branch)
 
       vim.api.nvim_set_current_buf(previous_buffer)
       vim.fn.chdir(previous_cwd)

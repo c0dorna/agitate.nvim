@@ -110,18 +110,18 @@ end
 
 ---Reads the owner and repository from the `origin` remote of the current
 ---repository, so commands can default to the checkout the user is sitting in.
----@return string|nil owner
----@return string|nil repository
-function M.origin_repository()
-  -- Through `M.git`, so it reads the buffer's repository rather than whatever
-  -- the process working directory happens to be.
-  local output, ok = M.git({ 'remote', 'get-url', 'origin' })
+---
+---Does not register an operation. It runs on nearly every command and finishes
+---in milliseconds, so a row for it would bury the work worth watching.
+---@param callback fun(owner: string|nil, repository: string|nil)
+function M.origin_repository(callback)
+  M.git_async({ 'remote', 'get-url', 'origin' }, { register = false }, function(output, ok)
+    if not ok then
+      return callback(nil, nil)
+    end
 
-  if not ok then
-    return nil, nil
-  end
-
-  return M.parse_github_remote(output[1])
+    callback(M.parse_github_remote(output[1]))
+  end)
 end
 
 ---Percent encodes a string for use as a single URL path segment.
@@ -252,6 +252,32 @@ function M.git_async(argv, opts, callback)
   return id
 end
 
+---Runs git commands one after another, stopping at the first failure.
+---
+---Sequential steps were a `for` loop while git was synchronous. Asynchronously
+---they have to chain, because each one depends on the last having finished:
+---`git commit` before `git branch -M main` before `git push`.
+---@param steps string[][] The argument vectors, in order
+---@param opts table|nil Passed to each call, as `git_async` takes it
+---@param callback fun(ok: boolean, step: string[]|nil, output: string[]|nil, cancelled: boolean|nil)
+function M.git_sequence(steps, opts, callback)
+  local function run(index)
+    if index > #steps then
+      return callback(true)
+    end
+
+    M.git_async(steps[index], opts, function(output, ok, cancelled)
+      if not ok then
+        return callback(false, steps[index], output, cancelled)
+      end
+
+      run(index + 1)
+    end)
+  end
+
+  run(1)
+end
+
 ---Returns the directory git commands should run in.
 ---
 ---The current buffer's directory, not the process working directory. Fugitive
@@ -310,39 +336,6 @@ function M.parse_git_progress(text)
   return phase, fraction, remainder
 end
 
----Runs a git command in the current buffer's repository.
----
----Merges stdout and stderr, because git reports almost every failure on
----stderr and a caller that only sees stdout reports a failure with no reason.
----@param argv string[] The git command, without the leading `git`
----@param directory string|nil Where to run, defaulting to the buffer's directory
----@return string[] output
----@return boolean ok
-function M.git(argv, directory)
-  -- `vim.system` arrived in 0.10. Every other Neovim requirement in the plugin
-  -- is stated up front, so this one reports itself rather than surfacing as
-  -- "attempt to call field 'system' (a nil value)" from inside a git call.
-  if type(vim.system) ~= 'function' then
-    return { 'agitate requires Neovim 0.10 or newer for git operations' }, false
-  end
-
-  local command = { 'git', '-C', directory or M.buffer_directory() }
-  vim.list_extend(command, argv)
-
-  local completed = vim.system(command, { text = true }):wait()
-
-  local lines = {}
-  for _, stream in ipairs({ completed.stdout, completed.stderr }) do
-    for _, line in ipairs(vim.split(stream or '', '\n')) do
-      if line ~= '' then
-        lines[#lines + 1] = line
-      end
-    end
-  end
-
-  return lines, completed.code == 0
-end
-
 ---Opens a URL in the user's browser.
 ---@param url string|nil
 ---@return boolean ok
@@ -371,24 +364,25 @@ end
 ---
 ---Returns nil in a detached HEAD or outside a repository, where there is no
 ---branch name to report.
----@return string|nil
-function M.current_branch()
+---@param callback fun(branch: string|nil)
+function M.current_branch(callback)
   -- `symbolic-ref` rather than `rev-parse --abbrev-ref HEAD`. The latter exits
   -- 128 on an unborn branch, so a freshly initialised repository reported no
   -- branch even though it plainly has one checked out. `symbolic-ref` answers
   -- from the ref itself, so it works before the first commit, and still exits
   -- non-zero on a detached HEAD, which is the case that genuinely has none.
   --
-  -- Resolved through `git`, so the answer comes from the buffer's repository
-  -- rather than the working directory. Calling git straight from the cwd read
-  -- the wrong repository whenever the two had drifted apart.
-  local output, git_ok = M.git({ 'symbolic-ref', '--short', '--quiet', 'HEAD' })
+  -- Resolved through git in the buffer's repository rather than the working
+  -- directory. Calling git straight from the cwd read the wrong repository
+  -- whenever the two had drifted apart. Unregistered, for the same reason
+  -- `origin_repository` is.
+  M.git_async({ 'symbolic-ref', '--short', '--quiet', 'HEAD' }, { register = false }, function(output, ok)
+    if not ok or not output[1] or output[1] == '' then
+      return callback(nil)
+    end
 
-  if not git_ok or not output[1] or output[1] == '' then
-    return nil
-  end
-
-  return output[1]
+    callback(output[1])
+  end)
 end
 
 return M

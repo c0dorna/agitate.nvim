@@ -189,18 +189,23 @@ function M.Init(optional_parameters)
   -- command across two places: README here, `git init` there.
   local directory = vim.fn.getcwd()
 
-  for _, step in ipairs(steps) do
-    local output, step_ok = util.git(step, directory)
+  util.git_sequence(steps, { directory = directory }, function(ran, step, output, cancelled)
+    if not ran then
+      -- Nothing is undone. The steps that ran left ordinary git state the user
+      -- can see and act on, and rolling back a commit or a branch rename on
+      -- their behalf risks discarding work that exists nowhere else.
+      if cancelled then
+        return vim.notify('Cancelled at `git ' .. table.concat(step, ' ') .. '`. The steps before it have been applied.', vim.log.levels.INFO)
+      end
 
-    if not step_ok then
       return agitate_error.throw('core.repo.Init -- Error: `git ' .. table.concat(step, ' ') .. '` failed.\n' .. table.concat(output, '\n'))
     end
-  end
 
-  -- Open fugitive status window
-  if options.repo.init.show_status then
-    vim.cmd('G')
-  end
+    -- Open fugitive status window
+    if options.repo.init.show_status then
+      vim.cmd('G')
+    end
+  end)
 end
 
 ---Change the visibility of an existing repository on GitHub
@@ -210,8 +215,6 @@ end
 ---  -u: The owner. Defaults to the one in the `origin` remote.
 ---  -r: The repository name. Defaults to the one in the `origin` remote.
 function M.Visibility(optional_parameters)
-  local options = require('agitate.config').options
-
   -- Owner before repository: `parse_args` fills positionally in declaration
   -- order, and GitHub names a repository `owner/repo`, so `public acme agitate`
   -- has to mean acme's `agitate`, not `agitate`'s `acme`.
@@ -244,24 +247,34 @@ function M.Visibility(optional_parameters)
   -- Only shell out when something is actually missing. With both `-u` and
   -- `-r` given there is nothing to learn from the remote, and running git
   -- anyway is noise outside a checkout.
-  local origin_owner, origin_repository
-
-  if not parameters['-u'] or not parameters['-r'] then
-    origin_owner, origin_repository = util.origin_repository()
-  end
-  local repository_name = parameters['-r'] or origin_repository
-  -- Named `owner` rather than `github_username`: it is the account that owns
-  -- the repository, which is not necessarily the configured one, and reusing
-  -- the other name is what made the unsafe fallback easy to reintroduce.
-  local owner = parameters['-u'] or origin_owner
-
-  if not owner or not repository_name then
-    return agitate_error.throw(
-      'core.repo.Visibility -- Error: could not determine which repository to change.'
-        .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
-    )
+  if parameters['-u'] and parameters['-r'] then
+    return M._set_visibility(parameters['-u'], parameters['-r'], visibility)
   end
 
+  util.origin_repository(function(origin_owner, origin_repository)
+    -- Named `owner` rather than `github_username`: it is the account that owns
+    -- the repository, which is not necessarily the configured one, and reusing
+    -- the other name is what made the unsafe fallback easy to reintroduce.
+    local owner = parameters['-u'] or origin_owner
+    local repository_name = parameters['-r'] or origin_repository
+
+    if not owner or not repository_name then
+      return agitate_error.throw(
+        'core.repo.Visibility -- Error: could not determine which repository to change.'
+          .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
+      )
+    end
+
+    M._set_visibility(owner, repository_name, visibility)
+  end)
+end
+
+---Changes a repository's visibility, with the repository already resolved.
+---@param owner string
+---@param repository_name string
+---@param visibility string `public` or `private`
+function M._set_visibility(owner, repository_name, visibility)
+  local options = require('agitate.config').options
   local is_private = visibility == 'private'
 
   -- Going public exposes the repository and anything in its history to

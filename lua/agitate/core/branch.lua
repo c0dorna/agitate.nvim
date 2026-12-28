@@ -20,21 +20,37 @@ function M.CreateCheckoutAndPush(branch_name)
   -- an option. git itself refuses to create a branch whose name starts with
   -- `-`, and `parse_args` will not accept such a value either, so this is
   -- defence in depth rather than a reachable hole today.
-  local checkout_output, checkout_ok = util.git({ 'checkout', '-b', branch_name })
+  util.git_async({ 'checkout', '-b', branch_name }, { label = 'checkout -b ' .. branch_name }, function(checkout_output, checkout_ok, checkout_cancelled)
+    if not checkout_ok then
+      if checkout_cancelled then
+        return vim.notify('Cancelled. `' .. branch_name .. '` was not created.', vim.log.levels.INFO)
+      end
 
-  if not checkout_ok then
-    return agitate_error.throw('core.branch.CreateCheckoutAndPush -- Error: could not create `' .. branch_name .. '`.\n' .. table.concat(checkout_output, '\n'))
-  end
+      return agitate_error.throw(
+        'core.branch.CreateCheckoutAndPush -- Error: could not create `' .. branch_name .. '`.\n' .. table.concat(checkout_output, '\n')
+      )
+    end
 
-  local push_output, push_ok = util.git({ 'push', '-u', 'origin', '--', branch_name })
+    -- With progress, because this is the step that can take a while: a first
+    -- push of a large branch over a slow link was what used to freeze the
+    -- editor outright.
+    util.git_async({ 'push', '-u', 'origin', '--', branch_name }, {
+      label = 'push -u origin ' .. branch_name,
+      progress = true,
+    }, function(push_output, push_ok, push_cancelled)
+      if not push_ok then
+        if push_cancelled then
+          return vim.notify('Cancelled. `' .. branch_name .. '` exists locally but was not pushed.', vim.log.levels.INFO)
+        end
 
-  if not push_ok then
-    return agitate_error.throw(
-      'core.branch.CreateCheckoutAndPush -- Error: created `' .. branch_name .. '` locally, but could not push it.\n' .. table.concat(push_output, '\n')
-    )
-  end
+        return agitate_error.throw(
+          'core.branch.CreateCheckoutAndPush -- Error: created `' .. branch_name .. '` locally, but could not push it.\n' .. table.concat(push_output, '\n')
+        )
+      end
 
-  vim.notify('Created and pushed branch `' .. branch_name .. '`.', vim.log.levels.INFO)
+      vim.notify('Created and pushed branch `' .. branch_name .. '`.', vim.log.levels.INFO)
+    end)
+  end)
 end
 
 ---Reports whether the branch has a counterpart under the given remote.
@@ -44,11 +60,11 @@ end
 ---fetched will read as absent, which only means the remote delete is skipped.
 ---@param remote string
 ---@param branch string
----@return boolean
-function M._exists_on_remote(remote, branch)
-  local _, git_ok = util.git({ 'rev-parse', '--verify', '--quiet', 'refs/remotes/' .. remote .. '/' .. branch })
-
-  return git_ok
+---@param callback fun(exists: boolean)
+function M._exists_on_remote(remote, branch, callback)
+  util.git_async({ 'rev-parse', '--verify', '--quiet', 'refs/remotes/' .. remote .. '/' .. branch }, { register = false }, function(_, found)
+    callback(found)
+  end)
 end
 
 ---Decides what deleting a branch should do, without doing any of it.
@@ -119,59 +135,74 @@ function M.Delete(optional_parameters)
 
   local remote = parameters['-r'] or 'origin'
   local requested = parameters['-b']
-  local current = util.current_branch()
+  util.current_branch(function(current)
+    local plan = M._plan_delete(requested, current)
 
-  local plan = M._plan_delete(requested, current)
+    if not plan.ok then
+      return agitate_error.throw('core.branch.Delete -- Error: ' .. plan.reason)
+    end
 
-  if not plan.ok then
-    return agitate_error.throw('core.branch.Delete -- Error: ' .. plan.reason)
-  end
+    M._exists_on_remote(remote, plan.branch, function(delete_remote)
+      -- Deleting a branch discards work that may not exist anywhere else, so
+      -- the user confirms before anything is run. `-d` is the safe form and
+      -- refuses to drop unmerged commits; forcing is a separate, explicit
+      -- choice.
+      local choice = vim.fn.confirm(M._confirm_prompt(plan.branch, delete_remote, remote), '&Delete\n&Force delete\n&Cancel', 3, 'Question')
 
-  local delete_remote = M._exists_on_remote(remote, plan.branch)
+      if choice ~= 1 and choice ~= 2 then
+        return vim.notify('Branch deletion cancelled.', vim.log.levels.INFO)
+      end
 
-  -- Deleting a branch discards work that may not exist anywhere else, so the
-  -- user confirms before anything is run. `-d` is the safe form and refuses to
-  -- drop unmerged commits; forcing is a separate, explicit choice.
-  local choice = vim.fn.confirm(M._confirm_prompt(plan.branch, delete_remote, remote), '&Delete\n&Force delete\n&Cancel', 3, 'Question')
+      -- Run git directly rather than through `:G`. A branch name is a valid
+      -- git ref, and a valid git ref may contain `|`, which Ex reads as a
+      -- command separator: `G branch -d topic|qall` deletes `topic` and then
+      -- quits Neovim. An argument vector is never parsed as Ex or by a shell,
+      -- and it also returns an exit status, which the remote deletion below
+      -- depends on.
+      util.git_async({ 'branch', choice == 2 and '-D' or '-d', '--', plan.branch }, {
+        label = 'branch -d ' .. plan.branch,
+      }, function(delete_output, delete_ok, delete_cancelled)
+        if not delete_ok then
+          if delete_cancelled then
+            return vim.notify('Cancelled. `' .. plan.branch .. '` was not deleted.', vim.log.levels.INFO)
+          end
 
-  if choice ~= 1 and choice ~= 2 then
-    return vim.notify('Branch deletion cancelled.', vim.log.levels.INFO)
-  end
+          return agitate_error.throw('core.branch.Delete -- Error: could not delete `' .. plan.branch .. '` locally.\n' .. table.concat(delete_output, '\n'))
+        end
 
-  -- Run git directly rather than through `:G`. A branch name is a valid git
-  -- ref, and a valid git ref may contain `|`, which Ex reads as a command
-  -- separator: `G branch -d topic|qall` deletes `topic` and then quits Neovim.
-  -- An argument vector is never parsed as Ex or by a shell, and it also
-  -- returns an exit status, which the remote deletion below depends on.
-  local delete_output, delete_ok = util.git({ 'branch', choice == 2 and '-D' or '-d', '--', plan.branch })
+        vim.notify('Deleted `' .. plan.branch .. '` locally.', vim.log.levels.INFO)
 
-  if not delete_ok then
-    return agitate_error.throw('core.branch.Delete -- Error: could not delete `' .. plan.branch .. '` locally.\n' .. table.concat(delete_output, '\n'))
-  end
+        if not delete_remote then
+          return
+        end
 
-  vim.notify('Deleted `' .. plan.branch .. '` locally.', vim.log.levels.INFO)
+        -- Only reached once the local deletion actually succeeded. `-d`
+        -- refuses an unmerged branch, and deleting the remote copy after that
+        -- refusal would destroy the only remaining reference to that work.
+        util.git_async({ 'push', remote, '--delete', '--', plan.branch }, {
+          label = 'push ' .. remote .. ' --delete ' .. plan.branch,
+          progress = true,
+        }, function(push_output, push_ok, push_cancelled)
+          if not push_ok then
+            if push_cancelled then
+              return vim.notify('Cancelled. `' .. plan.branch .. '` is deleted locally but still exists on `' .. remote .. '`.', vim.log.levels.INFO)
+            end
 
-  if not delete_remote then
-    return
-  end
+            return agitate_error.throw(
+              'core.branch.Delete -- Error: deleted `'
+                .. plan.branch
+                .. '` locally, but could not delete it from `'
+                .. remote
+                .. '`.\n'
+                .. table.concat(push_output, '\n')
+            )
+          end
 
-  -- Only reached once the local deletion actually succeeded. `-d` refuses an
-  -- unmerged branch, and deleting the remote copy after that refusal would
-  -- destroy the only remaining reference to that work.
-  local push_output, push_ok = util.git({ 'push', remote, '--delete', '--', plan.branch })
-
-  if not push_ok then
-    return agitate_error.throw(
-      'core.branch.Delete -- Error: deleted `'
-        .. plan.branch
-        .. '` locally, but could not delete it from `'
-        .. remote
-        .. '`.\n'
-        .. table.concat(push_output, '\n')
-    )
-  end
-
-  vim.notify('Deleted `' .. plan.branch .. '` from `' .. remote .. '`.', vim.log.levels.INFO)
+          vim.notify('Deleted `' .. plan.branch .. '` from `' .. remote .. '`.', vim.log.levels.INFO)
+        end)
+      end)
+    end)
+  end)
 end
 
 return M

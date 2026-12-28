@@ -34,23 +34,33 @@ local parse_args = require('agitate.parse_args')
 ---@param parameters table<string, string> Parsed arguments
 ---@return table|nil context `{ token, owner, repository }`
 ---@return string|nil reason Why it could not be resolved
-local function context(parameters)
+local function context(parameters, callback)
   local options = require('agitate.config').options
   local token = options.github_access_token
 
   if not token then
-    return nil, 'undefined GitHub access token'
+    return callback(nil, 'undefined GitHub access token')
   end
 
-  local origin_owner, origin_repository = util.origin_repository()
-  local owner = parameters['-u'] or origin_owner or options.github_username
-  local repository = parameters['-r'] or origin_repository
-
-  if not owner or not repository then
-    return nil, 'could not determine which repository to use.' .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
+  -- Nothing to learn from the remote when both are named, and reading it
+  -- anyway runs git outside a checkout for no answer.
+  if parameters['-u'] and parameters['-r'] then
+    return callback({ token = token, owner = parameters['-u'], repository = parameters['-r'] })
   end
 
-  return { token = token, owner = owner, repository = repository }
+  util.origin_repository(function(origin_owner, origin_repository)
+    local owner = parameters['-u'] or origin_owner or options.github_username
+    local repository = parameters['-r'] or origin_repository
+
+    if not owner or not repository then
+      return callback(
+        nil,
+        'could not determine which repository to use.' .. '\nPass `-u` and `-r`, or run this inside a repository whose `origin` points at GitHub.'
+      )
+    end
+
+    callback({ token = token, owner = owner, repository = repository })
+  end)
 end
 
 ---Parses arguments and resolves the context, reporting either failure.
@@ -71,13 +81,13 @@ local function prepare(flags, optional_parameters, command, callback)
     return agitate_error.throw(command .. ' -- Error: unrecognised arguments: ' .. table.concat(leftover, ' '))
   end
 
-  local resolved, reason = context(parameters)
+  context(parameters, function(resolved, reason)
+    if not resolved then
+      return agitate_error.throw(command .. ' -- Error: ' .. reason)
+    end
 
-  if not resolved then
-    return agitate_error.throw(command .. ' -- Error: ' .. reason)
-  end
-
-  callback(resolved, parameters)
+    callback(resolved, parameters)
+  end)
 end
 
 ---Reads an issue number from a parameter, reporting anything that is not one.
