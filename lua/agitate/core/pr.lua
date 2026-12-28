@@ -40,7 +40,12 @@ local BODY_REQUIRED = {
 }
 
 ---The verdicts offered in the picker, in the order they are offered.
-local REVIEW_LABELS = { 'Approve', 'Request changes', 'Comment' }
+---
+---`Comment` first, as GitHub's own review widget has it. Most `vim.ui.select`
+---frontends start with the cursor on the first item, and an approval needs no
+---body, so leading with `Approve` would put a submitted approval two
+---keystrokes from an accidental one.
+local REVIEW_LABELS = { 'Comment', 'Approve', 'Request changes' }
 
 ---What GitHub calls each of those verdicts.
 local REVIEW_EVENTS = {

@@ -270,6 +270,22 @@ describe('core.pr state', function()
     assert.are.same({ event = 'REQUEST_CHANGES', body = 'Needs work', commit_id = 'abc1234def5678' }, captured.body)
   end)
 
+  -- Most `vim.ui.select` frontends put the cursor on the first item, so the
+  -- first verdict is one keystroke away. Submitting an empty approval now
+  -- works, which means the first item must not be the one that approves.
+  it('does not offer approve under the cursor', function()
+    local offered
+
+    vim.ui.select = function(items, _, on_choice)
+      offered = items
+      on_choice(nil)
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal('Comment', offered[1])
+  end)
+
   it('refuses a whitespace only review body, naming the verdict', function()
     vim.ui.select = function(_, _, on_choice)
       on_choice('Request changes')
