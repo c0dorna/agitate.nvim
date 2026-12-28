@@ -1,5 +1,25 @@
 describe('util', function()
   local util = require('agitate.util')
+
+  ---Runs an asynchronous call and waits for its callback.
+  ---
+  ---The callbacks fire through `vim.schedule`, so a spec that read the result
+  ---straight after the call would read it before it existed.
+  ---@param fn fun(callback: fun(...))
+  ---@return any ...
+  local function settled(fn)
+    local result = nil
+
+    fn(function(...)
+      result = { ... }
+    end)
+
+    vim.wait(2000, function()
+      return result ~= nil
+    end)
+
+    return unpack(result or {})
+  end
   describe('flatten_table', function()
     it('joins lines with a single space and no leading space', function()
       assert.are.equal('one two three', util.flatten_table({ 'one', 'two', 'three' }))
@@ -151,7 +171,7 @@ describe('util', function()
 
     it('reads the owner and repository from an https origin', function()
       with_origin('https://github.com/octocat/hello.git', function()
-        local owner, repository = util.origin_repository()
+        local owner, repository = settled(util.origin_repository)
 
         assert.are.equal('octocat', owner)
         assert.are.equal('hello', repository)
@@ -160,7 +180,7 @@ describe('util', function()
 
     it('reads them from an ssh origin', function()
       with_origin('git@github.com:octocat/hello.git', function()
-        local owner, repository = util.origin_repository()
+        local owner, repository = settled(util.origin_repository)
 
         assert.are.equal('octocat', owner)
         assert.are.equal('hello', repository)
@@ -169,13 +189,13 @@ describe('util', function()
 
     it('returns nil when origin is not a GitHub remote', function()
       with_origin('https://gitlab.com/octocat/hello.git', function()
-        assert.is_nil(util.origin_repository())
+        assert.is_nil(settled(util.origin_repository))
       end)
     end)
 
     it('returns nil when there is no origin at all', function()
       with_origin(nil, function()
-        assert.is_nil(util.origin_repository())
+        assert.is_nil(settled(util.origin_repository))
       end)
     end)
   end)
@@ -247,13 +267,13 @@ describe('util', function()
 
     it('reports the checked out branch', function()
       in_repository('trunk', function()
-        assert.are.equal('trunk', util.current_branch())
+        assert.are.equal('trunk', settled(util.current_branch))
       end)
     end)
 
     it('reports a branch whose name contains slashes', function()
       in_repository('feature/nested/name', function()
-        assert.are.equal('feature/nested/name', util.current_branch())
+        assert.are.equal('feature/nested/name', settled(util.current_branch))
       end)
     end)
 
@@ -267,7 +287,7 @@ describe('util', function()
       vim.fn.system({ 'git', '-C', directory, 'init', '-b', 'trunk' })
       vim.fn.chdir(directory)
 
-      local name = util.current_branch()
+      local name = settled(util.current_branch)
 
       vim.fn.chdir(previous)
       vim.fn.delete(directory, 'rf')
@@ -282,7 +302,7 @@ describe('util', function()
       vim.fn.mkdir(directory, 'p')
       vim.fn.chdir(directory)
 
-      local name = util.current_branch()
+      local name = settled(util.current_branch)
 
       vim.fn.chdir(previous)
       vim.fn.delete(directory, 'rf')
@@ -367,13 +387,35 @@ describe('util', function()
       return directory
     end
 
+    ---Drives `git_async` to completion, so these cases read sequentially.
+    ---
+    ---They exercise the real git, one command after another, and each depends
+    ---on the one before it having finished.
+    ---@param argv string[]
+    ---@param directory string|nil
+    ---@return string[] output
+    ---@return boolean ok
+    local function git(argv, directory)
+      local output, ok = nil, nil
+
+      require('agitate.util').git_async(argv, { directory = directory, register = false }, function(lines, succeeded)
+        output, ok = lines, succeeded
+      end)
+
+      vim.wait(5000, function()
+        return ok ~= nil
+      end)
+
+      return output or {}, ok == true
+    end
+
     it('reports success and failure', function()
       local directory = repository('main')
 
-      local _, ok = util.git({ 'rev-parse', 'HEAD' }, directory)
+      local _, ok = git({ 'rev-parse', 'HEAD' }, directory)
       assert.is_true(ok)
 
-      local output, failed = util.git({ 'branch', '-d', 'no-such-branch' }, directory)
+      local output, failed = git({ 'branch', '-d', 'no-such-branch' }, directory)
       assert.is_false(failed)
       -- git writes this to stderr, which a stdout-only runner would have lost.
       assert.is_truthy(table.concat(output, '\n'):lower():find('not found'))
@@ -382,7 +424,7 @@ describe('util', function()
     it('runs in the directory it is given', function()
       local directory = repository('given-repo')
 
-      local output, ok = util.git({ 'symbolic-ref', '--short', 'HEAD' }, directory)
+      local output, ok = git({ 'symbolic-ref', '--short', 'HEAD' }, directory)
 
       assert.is_true(ok)
       assert.are.equal('given-repo', output[1])
@@ -435,6 +477,15 @@ describe('util.git_async', function()
 
     util.git_async({ 'clone', 'url' }, { progress = true }, function() end)
     assert.is_true(vim.fn.index(command, '--progress') >= 0)
+  end)
+
+  -- Asserted by position, not by membership. Every push ends in `--` and a
+  -- ref, and git reads anything after `--` as a refspec, so a `--progress`
+  -- appended to the end asks to push a branch by that name.
+  it('asks for progress right after the subcommand, never after a refspec', function()
+    util.git_async({ 'push', '-u', 'origin', '--', 'feature' }, { directory = '/tmp/here', progress = true }, function() end)
+
+    assert.are.same({ 'git', '-C', '/tmp/here', 'push', '--progress', '-u', 'origin', '--', 'feature' }, command)
   end)
 
   it('calls back exactly once with the output and the result', function()
@@ -497,12 +548,150 @@ describe('util.git_async', function()
     end)
 
     operations.cancel(id)
-    on_exit({ signal = 15, code = nil, stdout = '' })
+    -- The shape Neovim really delivers for a killed process: the exit code is
+    -- zero and the signal carries the reason. A stub with `code = nil` made
+    -- this pass against code that only ever read the exit code.
+    on_exit({ signal = 15, code = 0, stdout = '' })
     vim.wait(50, function()
       return cancelled ~= nil
     end)
 
     assert.is_true(cancelled)
     assert.are.equal('cancelled', operations.get(id).state)
+  end)
+
+  -- The signal is sent and the process finishes on its own before it lands.
+  -- The work happened, so reporting it as cancelled would tell the user their
+  -- branch was not pushed when it was.
+  it('reports a success that lands inside the cancel window as a success', function()
+    local ok, cancelled = nil, nil
+
+    local id = util.git_async({ 'push' }, {}, function(_, succeeded, was_cancelled)
+      ok, cancelled = succeeded, was_cancelled
+    end)
+
+    operations.cancel(id)
+    on_exit({ code = 0, stdout = 'Everything up-to-date\n' })
+    vim.wait(50, function()
+      return ok ~= nil
+    end)
+
+    assert.is_true(ok)
+    assert.is_false(cancelled)
+  end)
+
+  -- Progress arrives on stderr, and a failed push would otherwise hand the
+  -- caller dozens of `Receiving objects` lines with the reason buried at the
+  -- end, inside a notification. The record keeps them; the caller gets the
+  -- part that explains the failure.
+  it('keeps progress chatter out of what it hands back', function()
+    local lines = nil
+
+    local id = util.git_async({ 'push' }, { progress = true }, function(output)
+      lines = output
+    end)
+
+    system_opts.stderr(nil, 'Receiving objects:  42% (42/100)\r')
+    system_opts.stderr(nil, 'Receiving objects: 100% (100/100), done.\r\n')
+    system_opts.stderr(nil, 'error: failed to push some refs\n')
+    on_exit({ code = 1, stdout = '' })
+    vim.wait(50, function()
+      return lines ~= nil
+    end)
+
+    assert.are.same({ 'error: failed to push some refs' }, lines)
+    assert.is_true(#operations.get(id).output > 1)
+  end)
+end)
+
+describe('util.current_branch', function()
+  local util = require('agitate.util')
+  local original_async
+  local captured
+
+  before_each(function()
+    original_async = util.git_async
+    captured = nil
+
+    util.git_async = function(_, opts, callback)
+      captured = opts
+
+      callback({ 'main' }, true, false)
+    end
+  end)
+
+  after_each(function()
+    util.git_async = original_async
+  end)
+
+  -- A command that resolved its repository once has to be able to say which,
+  -- or the branch it reads comes from wherever the user has moved to since.
+  it('reads the branch of the repository it was given', function()
+    util.current_branch(function() end, '/tmp/elsewhere')
+
+    assert.are.equal('/tmp/elsewhere', captured.directory)
+  end)
+
+  it('falls back to the buffer when it was given none', function()
+    util.current_branch(function() end)
+
+    assert.is_nil(captured.directory)
+  end)
+end)
+
+describe('util.git_sequence', function()
+  local util = require('agitate.util')
+  local original_async
+  local calls
+
+  before_each(function()
+    original_async = util.git_async
+    calls = {}
+
+    util.git_async = function(argv, opts, callback)
+      calls[#calls + 1] = { argv = argv, opts = opts }
+
+      callback({}, true, false)
+    end
+  end)
+
+  after_each(function()
+    util.git_async = original_async
+  end)
+
+  it('runs every step in order with the shared options', function()
+    util.git_sequence({ { 'init' }, { 'add', '.' } }, { directory = '/tmp/here' }, function() end)
+
+    assert.are.equal(2, #calls)
+    assert.are.same({ 'add', '.' }, calls[2].argv)
+    assert.are.equal('/tmp/here', calls[2].opts.directory)
+  end)
+
+  -- `git push` reports progress and `git init` has no such flag, so one shared
+  -- value for the whole sequence can only be wrong for one of them.
+  it('lets a step carry options the others do not', function()
+    util.git_sequence({ { 'init' }, { 'push', '-u', 'origin', 'main', opts = { progress = true } } }, { directory = '/tmp/here' }, function() end)
+
+    assert.is_nil(calls[1].opts.progress)
+    assert.is_true(calls[2].opts.progress)
+    assert.are.equal('/tmp/here', calls[2].opts.directory)
+  end)
+
+  it('stops at the first step that fails and says which it was', function()
+    util.git_async = function(argv, _, callback)
+      calls[#calls + 1] = { argv = argv }
+
+      callback({ 'nothing to commit' }, argv[1] ~= 'commit', false)
+    end
+
+    local ran, step, output = nil, nil, nil
+    util.git_sequence({ { 'add', '.' }, { 'commit', '-m', 'first' }, { 'push' } }, {}, function(succeeded, failed, lines)
+      ran, step, output = succeeded, failed, lines
+    end)
+
+    assert.is_false(ran)
+    assert.are.same({ 'commit', '-m', 'first' }, step)
+    assert.are.same({ 'nothing to commit' }, output)
+    assert.are.equal(2, #calls)
   end)
 end)
