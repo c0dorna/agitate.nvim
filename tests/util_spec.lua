@@ -18,30 +18,6 @@ describe('util', function()
     end)
   end)
 
-  describe('json_lr_trim', function()
-    it('trims noise around a json object', function()
-      local ok, json = util.json_lr_trim('noise {"a":1} trailing')
-
-      assert.is_true(ok)
-      assert.are.equal('{"a":1}', json)
-    end)
-
-    it('keeps nested braces intact', function()
-      local ok, json = util.json_lr_trim('% {"a":{"b":2}} %')
-
-      assert.is_true(ok)
-      assert.are.equal('{"a":{"b":2}}', json)
-    end)
-
-    -- The annotation promises a pair, and callers destructure two values.
-    it('returns a nil second value when there is no json', function()
-      local ok, json = util.json_lr_trim('no braces at all')
-
-      assert.is_false(ok)
-      assert.is_nil(json)
-    end)
-  end)
-
   describe('parse_git_progress', function()
     it('reads a phase and a fraction from a progress line', function()
       local phase, fraction = util.parse_git_progress('Receiving objects:  42% (123/456)\r')

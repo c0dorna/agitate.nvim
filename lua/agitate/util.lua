@@ -32,25 +32,6 @@ function M.flatten_table(lines, opts)
   return table.concat(parts, ' ')
 end
 
----Removes any characters outside of the `json` object in the provided string
----@param input_string string String containing a `json` object
----@return boolean Ok If proccess was executed successfully
----@return string|nil Json Trimmed `json` string if found
-function M.json_lr_trim(input_string)
-  -- Find the position of the first '{' and the last '}' in the string
-  local start_pos = input_string:find('{')
-  local end_pos = input_string:reverse():find('}')
-
-  -- If '{' and '}' are found, extract the substring between them
-  if start_pos and end_pos then
-    end_pos = #input_string - end_pos + 1
-    return true, input_string:sub(start_pos, end_pos)
-  end
-
-  -- no `json` found
-  return false, nil
-end
-
 ---Builds the git remote URL for a repository.
 ---
 ---`https` matches what the GitHub web UI offers by default. `ssh` produces the
@@ -397,9 +378,13 @@ function M.current_branch()
   -- branch even though it plainly has one checked out. `symbolic-ref` answers
   -- from the ref itself, so it works before the first commit, and still exits
   -- non-zero on a detached HEAD, which is the case that genuinely has none.
-  local output = vim.fn.systemlist({ 'git', 'symbolic-ref', '--short', '--quiet', 'HEAD' })
+  --
+  -- Resolved through `git`, so the answer comes from the buffer's repository
+  -- rather than the working directory. Calling git straight from the cwd read
+  -- the wrong repository whenever the two had drifted apart.
+  local output, git_ok = M.git({ 'symbolic-ref', '--short', '--quiet', 'HEAD' })
 
-  if vim.v.shell_error ~= 0 or not output[1] or output[1] == '' then
+  if not git_ok or not output[1] or output[1] == '' then
     return nil
   end
 
