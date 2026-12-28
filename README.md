@@ -98,6 +98,16 @@ You can easily verify what the commands are and what they do by looking at the
   newly created repository. The `origin` remote it adds uses the protocol set by
   `repo.init.remote_protocol`.
 
+- `:AgitateRepoClone` - Clone a GitHub repository into the working directory.  
+  Takes `-r` for `owner/repo`, or a bare name to clone one of your own, and `-d`
+  for where to put it, in that order if you pass them positionally. The
+  destination defaults to the repository name under the working directory, and a
+  destination that already exists is refused rather than cloned into. The
+  protocol is the one `repo.init.remote_protocol` sets.  
+  The clone runs in the background with a progress bar in `:AgitateOpList`, and
+  cancelling it removes the half written clone, which shows up there as an
+  operation of its own. The working directory is not changed on completion: the
+  list opens the clone with `o`.
 - `:AgitateRepoVisibility` - Change a repository between public and private.  
   Takes `-v` for the visibility (`public` or `private`, required), `-u` for the
   owner and `-r` for the repository, in that order if you pass them

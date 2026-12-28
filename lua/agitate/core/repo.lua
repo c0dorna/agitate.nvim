@@ -22,6 +22,7 @@ end
 local util = util_or_err
 local github = github_or_err
 
+local operations = require('agitate.operations')
 local parse_args = require('agitate.parse_args')
 
 ---Create a new repository on GitHub
@@ -327,6 +328,144 @@ function M._set_visibility(owner, repository_name, visibility)
 
     vim.notify('`' .. owner .. '/' .. repository_name .. '` is now ' .. visibility .. '.', vim.log.levels.INFO)
   end)
+end
+
+---Reads the owner and repository from a clone argument.
+---
+---`owner/repo` names both. A bare name takes the account given, which is the
+---configured username or the login `gh` reports, matching how `Create` and
+---`Init` read theirs.
+---@param argument string|nil
+---@param username string|nil
+---@return string|nil owner
+---@return string|nil repository
+function M._clone_target(argument, username)
+  if type(argument) ~= 'string' or argument == '' then
+    return nil
+  end
+
+  local owner, repository = argument:match('^([^/]+)/([^/]+)$')
+
+  if owner then
+    return owner, repository
+  end
+
+  -- Anything else with a slash in it is neither a bare name nor `owner/repo`,
+  -- and guessing at it would clone something nobody asked for.
+  if argument:find('/') or not username then
+    return nil
+  end
+
+  return username, argument
+end
+
+---Clones a GitHub repository.
+---@param optional_parameters? string[] Parameters can be passed in order or explicitly
+---with their corresponding flags:
+---  -r: `owner/repo`, or a bare repository name under your account. Required.
+---  -d: Where to put it. Defaults to the repository name under the working directory.
+function M.Clone(optional_parameters)
+  local options = require('agitate.config').options
+  local parameters, leftover, incomplete = parse_args({ '-r', '-d' }, optional_parameters)
+
+  if #incomplete > 0 then
+    return agitate_error.throw('core.repo.Clone -- Error: missing a value for ' .. table.concat(incomplete, ' '))
+  end
+
+  if #leftover > 0 then
+    return agitate_error.throw('core.repo.Clone -- Error: unrecognised arguments: ' .. table.concat(leftover, ' '))
+  end
+
+  local owner, repository = M._clone_target(parameters['-r'], options.github_username)
+
+  if not owner then
+    return agitate_error.throw('core.repo.Clone -- Error: no repository to clone. Pass `owner/repo`, or a bare name to clone one of your own.')
+  end
+
+  -- The working directory, not the buffer's. Cloning is about where the user
+  -- is, not which repository the file they have open belongs to.
+  local destination = vim.fn.getcwd() .. '/' .. (parameters['-d'] or repository)
+
+  -- git refuses a destination that is not an empty directory, but an empty one
+  -- it would clone into, and the cancel path must never remove a directory the
+  -- user made themselves.
+  if vim.fn.isdirectory(destination) == 1 then
+    return agitate_error.throw('core.repo.Clone -- Error: `' .. destination .. '` already exists. Pass another destination.')
+  end
+
+  local protocol = options.repo.init.remote_protocol
+
+  if protocol ~= nil and protocol ~= 'https' and protocol ~= 'ssh' then
+    return agitate_error.throw('core.repo.Clone -- Error: `repo.init.remote_protocol` expects `https` or `ssh`, got `' .. tostring(protocol) .. '`')
+  end
+
+  require('agitate.service.token').resolve(function(token)
+    M._clone(util.build_github_remote_url(owner, repository, protocol), destination, token)
+  end)
+end
+
+---Runs the clone once the credential is settled.
+---@param url string
+---@param destination string
+---@param token string|nil
+function M._clone(url, destination, token)
+  local env = {
+    -- Not optional. Cloning a private repository over https makes git ask for
+    -- credentials, and under `vim.system` there is no terminal to ask on, so
+    -- without this the process waits forever for input that cannot arrive.
+    GIT_TERMINAL_PROMPT = '0',
+  }
+
+  if token then
+    -- The credential goes in the environment, which only this user can read,
+    -- rather than in the argument vector, which anything running as this user
+    -- can read out of `/proc/<pid>/cmdline` while the clone is open.
+    --
+    -- Set through `GIT_CONFIG_*` rather than `git -c`: both are one-shot and
+    -- neither is written into the clone's config, but a `-c` would sit ahead
+    -- of the subcommand in the argument vector, where a progress flag can no
+    -- longer be placed after it.
+    env.AGITATE_TOKEN = token
+    env.GIT_CONFIG_COUNT = '1'
+    env.GIT_CONFIG_KEY_0 = 'credential.helper'
+    env.GIT_CONFIG_VALUE_0 = '!f(){ echo username=x; echo "password=$AGITATE_TOKEN"; };f'
+  end
+
+  util.git_async({ 'clone', url, destination }, {
+    label = 'clone ' .. url,
+    target = destination,
+    progress = true,
+    env = env,
+  }, function(output, cloned, cancelled)
+    if cloned then
+      return vim.notify('Cloned into ' .. destination .. '.', vim.log.levels.INFO)
+    end
+
+    if cancelled then
+      return M._clean_clone(destination)
+    end
+
+    agitate_error.throw('core.repo.Clone -- Error: could not clone ' .. url .. '.\n' .. table.concat(output, '\n'))
+  end)
+end
+
+---Removes what a cancelled clone left behind, as an operation of its own.
+---
+---Visible in the registry rather than silent: it deletes a directory tree, and
+---work that deletes something the user can see should be something they can
+---see too.
+---@param destination string
+function M._clean_clone(destination)
+  local id = operations.start({ kind = 'clean', label = 'remove ' .. destination, target = destination })
+  local removed = vim.fn.delete(destination, 'rf') == 0
+
+  operations.finish(id, removed and 'done' or 'failed')
+
+  if not removed then
+    return agitate_error.throw('core.repo.Clone -- Error: cancelled, but `' .. destination .. '` could not be removed.')
+  end
+
+  vim.notify('Cancelled. Removed the half written clone at ' .. destination .. '.', vim.log.levels.INFO)
 end
 
 return M

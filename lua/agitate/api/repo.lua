@@ -32,6 +32,20 @@ function M.setup()
     desc = "Initialize the current directory as a repository at 'github.com/<github_username>/<argument or current_directory>/'",
   })
 
+  vim.api.nvim_create_user_command('AgitateRepoClone', function(opts)
+    local repo_ok, repo_or_err = pcall(require, 'agitate.core.repo')
+    if not repo_ok then
+      return agitate_error.throw(repo_or_err)
+    end
+
+    repo_or_err.Clone(opts.fargs)
+  end, {
+    -- `+` rather than `*`: there is no repository to guess at, so an empty
+    -- invocation is rejected at the command line rather than in the core.
+    nargs = '+',
+    desc = 'Clone a GitHub repository into the working directory',
+  })
+
   vim.api.nvim_create_user_command('AgitateRepoVisibility', function(opts)
     local repo_ok, repo_or_err = pcall(require, 'agitate.core.repo')
     if not repo_ok then
