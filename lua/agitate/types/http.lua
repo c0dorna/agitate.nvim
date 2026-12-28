@@ -6,6 +6,8 @@
 ---Agitate does. Pass one to take that over, for a request that must use a
 ---specific credential or none at all.
 ---@field body? table Encoded as JSON and sent as the request body
+---@field accept? string The media type to ask for. Defaults to GitHub's JSON,
+---so every request that wants JSON says nothing.
 ---@field capture_header? string One response header to read back, by name.
 ---Needs curl 7.84 or newer, so a caller treats an absent value as unknown
 ---rather than as empty.

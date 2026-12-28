@@ -414,3 +414,155 @@ describe('core.pr owner resolution', function()
     assert.is_truthy(notified:find('could not determine which repository to use', 1, true))
   end)
 end)
+
+describe('core.pr diff', function()
+  local github = require('agitate.service.github')
+  local core = require('agitate.core.pr')
+  local original_diff, original_notify, original_options, original_open
+  local answer, notified
+
+  before_each(function()
+    original_diff, original_notify = github.pull_request_diff, vim.notify
+    original_options, original_open = require('agitate.config').options, vim.ui.open
+    require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
+
+    answer, notified = { true, 'diff --git a/init.lua b/init.lua\n@@ -1 +1 @@' }, ''
+
+    vim.notify = function(message)
+      notified = notified .. tostring(message)
+    end
+
+    vim.ui.open = function() end
+
+    github.pull_request_diff = function(_, _, _, callback)
+      callback(answer[1], answer[2])
+    end
+  end)
+
+  after_each(function()
+    github.pull_request_diff, vim.notify = original_diff, original_notify
+    require('agitate.config').options, vim.ui.open = original_options, original_open
+    vim.cmd('silent! %bwipeout!')
+  end)
+
+  it('shows the diff in a buffer that highlights as a diff', function()
+    core.Diff({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal('diff', vim.api.nvim_get_option_value('filetype', { buf = vim.api.nvim_get_current_buf() }))
+    assert.are.same({ 'diff --git a/init.lua b/init.lua', '@@ -1 +1 @@' }, vim.api.nvim_buf_get_lines(vim.api.nvim_get_current_buf(), 0, -1, false))
+  end)
+
+  it('names the buffer after the pull request it belongs to', function()
+    core.Diff({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):find('acme/agitate/7', 1, true))
+  end)
+
+  -- The web page is then the only way to read it, so the report says where.
+  it('points at the pull request page when GitHub will not generate the diff', function()
+    answer = { false, { too_large = true } }
+
+    core.Diff({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('github.com/acme/agitate/pull/7', 1, true))
+  end)
+
+  it('refuses without a pull request number', function()
+    core.Diff({ '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('no pull request number given', 1, true))
+  end)
+end)
+
+describe('core.pr checkout', function()
+  local github = require('agitate.service.github')
+  local util = require('agitate.util')
+  local core = require('agitate.core.pr')
+  local original_get, original_async, original_notify, original_options
+  local pull, runs, failures, notified, ran
+
+  before_each(function()
+    original_get, original_async = github.get_pull_request, util.git_async
+    original_notify, original_options = vim.notify, require('agitate.config').options
+    require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
+
+    runs, failures, notified = {}, {}, ''
+
+    -- The existence check runs first in every path, so the steps are found by
+    -- their subcommand rather than by position.
+    ran = function(subcommand)
+      for _, argv in ipairs(runs) do
+        if argv[1] == subcommand then
+          return argv
+        end
+      end
+    end
+    pull = { number = 7, head = { ref = 'feature', repo = { full_name = 'acme/agitate' } } }
+
+    vim.notify = function(message)
+      notified = notified .. tostring(message)
+    end
+
+    github.get_pull_request = function(_, _, _, callback)
+      callback(true, pull)
+    end
+
+    util.git_async = function(argv, _, callback)
+      runs[#runs + 1] = argv
+
+      -- `rev-parse --verify --quiet` exits non-zero for a ref that is not
+      -- there, which is the ordinary answer here: no local branch yet.
+      callback({}, argv[1] ~= 'rev-parse' and not failures[argv[1]], false)
+
+      return 1
+    end
+  end)
+
+  after_each(function()
+    github.get_pull_request, util.git_async = original_get, original_async
+    vim.notify, require('agitate.config').options = original_notify, original_options
+  end)
+
+  it('fetches the pull request head into a branch named after it', function()
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.same({ 'fetch', 'origin', 'pull/7/head:feature' }, ran('fetch'))
+    assert.are.same({ 'checkout', '--', 'feature' }, ran('checkout'))
+  end)
+
+  -- A fork's branch name is whatever its author called it, and `main` or
+  -- `feature` collides with a branch that is already here.
+  it('qualifies the branch name when the head comes from a fork', function()
+    pull = { number = 7, head = { ref = 'main', repo = { full_name = 'octocat/agitate' } } }
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.same({ 'fetch', 'origin', 'pull/7/head:pr-7-main' }, ran('fetch'))
+  end)
+
+  -- Fetching over an existing branch can discard commits that are nowhere
+  -- else, so it refuses rather than forcing.
+  it('refuses when a local branch of that name already exists', function()
+    util.git_async = function(argv, _, callback)
+      runs[#runs + 1] = argv
+
+      callback({ 'refs/heads/feature' }, argv[1] == 'rev-parse', false)
+
+      return 1
+    end
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('already exists', 1, true))
+    assert.is_nil(ran('fetch'))
+  end)
+
+  it('does not check out when the fetch failed', function()
+    failures.fetch = true
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_nil(ran('checkout'))
+    assert.is_truthy(notified:find('could not fetch', 1, true))
+  end)
+end)

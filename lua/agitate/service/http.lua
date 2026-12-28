@@ -42,13 +42,14 @@ end
 ---running as the same user could read the token straight out of it. Passing
 ---it on stdin keeps it out of the process table entirely.
 ---@param token string|nil
+---@param accept string|nil The media type to ask for, defaulting to GitHub's JSON
 ---@return string
-function M._build_config(token)
+function M._build_config(token, accept)
   local lines = {
     'silent',
     'show-error',
     'location',
-    'header = "Accept: application/vnd.github+json"',
+    'header = "Accept: ' .. escape_config_value(accept or 'application/vnd.github+json') .. '"',
     'header = "X-GitHub-Api-Version: ' .. API_VERSION .. '"',
   }
 
@@ -177,7 +178,7 @@ function M.request(request, callback)
   ---@param resolved boolean Whether this layer resolved it, rather than the caller
   local function spawn(bearer, resolved)
     local system_ok, system_err = pcall(vim.system, argv, {
-      stdin = M._build_config(bearer),
+      stdin = M._build_config(bearer, request.accept),
       text = true,
     }, function(completed)
       -- A killed process reports `signal` with `code` left nil, so testing the

@@ -503,4 +503,39 @@ function M.create_review(owner, repository, number, review, callback)
   }, 'review pull request #' .. number, 200, callback)
 end
 
+---Fetches a pull request as a unified diff.
+---
+---Deliberately not through `M.call`: the response is not JSON, so `body` is
+---nil and `raw` carries the diff, which `call` reports as a failure. The same
+---direct route `is_organization` takes, for the same kind of reason.
+---@param owner string
+---@param repository string
+---@param number number
+---@param callback fun(ok: boolean, result: string|AgitateError|table) The diff,
+---or an error. A diff GitHub refuses to generate comes back as
+---`{ too_large = true }`, which the caller reports with the web URL.
+function M.pull_request_diff(owner, repository, number, callback)
+  http.request({
+    url = http.github_url('repos/' .. owner .. '/' .. repository .. '/pulls/' .. number),
+    accept = 'application/vnd.github.diff',
+  }, function(request_ok, response)
+    if not request_ok then
+      return callback(false, response)
+    end
+
+    if response.status == 200 then
+      return callback(true, response.raw)
+    end
+
+    -- GitHub answers 406 for a diff it will not generate, which is usually one
+    -- too large. There is nothing to retry and nothing to fix, so the caller
+    -- is told what it is rather than handed a status code.
+    if response.status == 406 then
+      return callback(false, { too_large = true })
+    end
+
+    callback(false, { message = M.describe_failure('read the diff of #' .. number, response) })
+  end)
+end
+
 return M

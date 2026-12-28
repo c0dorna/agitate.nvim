@@ -168,6 +168,19 @@ Both read the pull request first and pin the verdict to the commit that is at
 its head, so the notification names what the review landed on. Neither submits
 when that read fails.
 
+- `:AgitatePrCheckout` - Check a pull request out as a local branch. Takes `-n`,
+  `-u` and `-r`, in that order if you pass them positionally.  
+  Fetches `pull/<n>/head`, which works whether or not the head is a fork. The
+  branch is named after the head ref, or `pr-<n>-<ref>` when the head comes from
+  a fork, where the bare name can collide. A local branch of that name already
+  there is a refusal rather than a force: fetching over it could discard commits
+  that exist nowhere else.
+- `:AgitatePrDiff` - Show a pull request as a unified diff. Takes `-n`, `-u` and
+  `-r`.  
+  Opens a read only buffer with `filetype=diff`. GitHub refuses to generate a
+  diff that is too large, and the report then points at the pull request's page,
+  which is the only place left to read it.
+
 #### Issue
 
 Every issue command works out the repository from the `origin` remote, so

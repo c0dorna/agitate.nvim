@@ -35,6 +35,8 @@ function M.setup()
   command('AgitatePrReopen', 'Reopen', 'Reopen a closed pull request')
   command('AgitatePrReview', 'Review', 'Submit a review verdict on a pull request')
   command('AgitatePrApprove', 'Approve', 'Approve a pull request')
+  command('AgitatePrCheckout', 'Checkout', 'Check a pull request out as a local branch')
+  command('AgitatePrDiff', 'Diff', 'Show a pull request as a unified diff')
 end
 
 return M

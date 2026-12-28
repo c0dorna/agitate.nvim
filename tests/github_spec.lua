@@ -610,3 +610,77 @@ describe('service.github', function()
     end)
   end)
 end)
+
+describe('service.github pull_request_diff', function()
+  local github = require('agitate.service.github')
+  local http = require('agitate.service.http')
+  local original_request
+  local captured
+
+  before_each(function()
+    original_request = http.request
+    captured = nil
+  end)
+
+  after_each(function()
+    http.request = original_request
+  end)
+
+  ---Replaces the transport with one that answers immediately.
+  local function respond_with(response)
+    http.request = function(request, callback)
+      captured = request
+
+      callback(true, response)
+    end
+  end
+
+  it('asks for the diff media type', function()
+    respond_with({ status = 200, body = nil, raw = 'diff --git a/x b/x' })
+
+    github.pull_request_diff('acme', 'agitate', 7, function() end)
+
+    assert.are.equal('application/vnd.github.diff', captured.accept)
+    assert.is_truthy(captured.url:find('repos/acme/agitate/pulls/7', 1, true))
+  end)
+
+  -- The response is not JSON, so it cannot go through `call`, which reports a
+  -- nil body as a failure.
+  it('hands back the raw diff rather than a decoded body', function()
+    respond_with({ status = 200, body = nil, raw = 'diff --git a/x b/x' })
+
+    local ok, result
+    github.pull_request_diff('acme', 'agitate', 7, function(succeeded, value)
+      ok, result = succeeded, value
+    end)
+
+    assert.is_true(ok)
+    assert.are.equal('diff --git a/x b/x', result)
+  end)
+
+  -- GitHub answers 406 for a diff it will not generate, which is the one
+  -- failure a user can still act on, by opening the pull request in a browser.
+  it('reports a 406 as a diff too large to generate', function()
+    respond_with({ status = 406, body = nil, raw = '' })
+
+    local ok, result
+    github.pull_request_diff('acme', 'agitate', 7, function(succeeded, value)
+      ok, result = succeeded, value
+    end)
+
+    assert.is_false(ok)
+    assert.is_true(result.too_large)
+  end)
+
+  it('reports any other status as a failure', function()
+    respond_with({ status = 404, body = { message = 'Not Found' }, raw = '{"message":"Not Found"}' })
+
+    local ok, result
+    github.pull_request_diff('acme', 'agitate', 7, function(succeeded, value)
+      ok, result = succeeded, value
+    end)
+
+    assert.is_false(ok)
+    assert.is_truthy(result.message:find('Not Found', 1, true))
+  end)
+end)

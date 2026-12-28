@@ -25,6 +25,7 @@ local github = github_or_err
 local editor = require('agitate.ui.buffer')
 local list = require('agitate.ui.list')
 local document = require('agitate.ui.document')
+local scratch = require('agitate.ui.scratch')
 local parse_args = require('agitate.parse_args')
 
 local MERGE_METHODS = { merge = true, squash = true, rebase = true }
@@ -694,6 +695,157 @@ function M.Approve(optional_parameters)
     if number then
       M._review(resolved, number, 'APPROVE')
     end
+  end)
+end
+
+---Shows a pull request as a unified diff.
+---@param optional_parameters? string[] Parameters can be passed in order or explicitly
+---with their corresponding flags:
+---  -n: The pull request number. Required.
+---  -u: The owner. Defaults to the one in the `origin` remote.
+---  -r: The repository. Defaults to the one in the `origin` remote.
+function M.Diff(optional_parameters)
+  prepare({ '-n', '-u', '-r' }, optional_parameters, 'core.pr.Diff', function(resolved, parameters)
+    local number = pull_number(parameters['-n'], 'core.pr.Diff')
+
+    if not number then
+      return
+    end
+
+    github.pull_request_diff(resolved.owner, resolved.repository, number, function(diff_ok, result)
+      if not diff_ok then
+        -- A diff GitHub will not generate is not a failure the user can
+        -- retry, so the report names the one place it can still be read.
+        if type(result) == 'table' and result.too_large then
+          return agitate_error.throw(
+            'core.pr.Diff -- Error: GitHub would not generate the diff of #'
+              .. number
+              .. ', which usually means it is too large.\nRead it at https://github.com/'
+              .. resolved.owner
+              .. '/'
+              .. resolved.repository
+              .. '/pull/'
+              .. number
+          )
+        end
+
+        return agitate_error.throw(result)
+      end
+
+      scratch.show(
+        'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/' .. number .. '.diff',
+        'diff',
+        vim.split(result, '\n', { plain = true })
+      )
+    end)
+  end)
+end
+
+---Names the local branch a pull request is checked out into.
+---
+---The head ref itself when the head is in this repository. A fork's branch is
+---named by its author, so `main` or `feature` would collide with a branch that
+---is already here, and the number disambiguates it.
+---@param number number
+---@param head table The pull request's `head`
+---@param owner string
+---@param repository string
+---@return string|nil branch
+function M._checkout_branch(number, head, owner, repository)
+  local ref = (head or {}).ref
+
+  if type(ref) ~= 'string' or ref == '' then
+    return nil
+  end
+
+  local full_name = ((head or {}).repo or {}).full_name
+
+  return full_name == owner .. '/' .. repository and ref or ('pr-' .. number .. '-' .. ref)
+end
+
+---Fetches a pull request's head into a local branch and checks it out.
+---@param optional_parameters? string[] Parameters can be passed in order or explicitly
+---with their corresponding flags:
+---  -n: The pull request number. Required.
+---  -u: The owner. Defaults to the one in the `origin` remote.
+---  -r: The repository. Defaults to the one in the `origin` remote.
+function M.Checkout(optional_parameters)
+  prepare({ '-n', '-u', '-r' }, optional_parameters, 'core.pr.Checkout', function(resolved, parameters)
+    local number = pull_number(parameters['-n'], 'core.pr.Checkout')
+
+    if not number then
+      return
+    end
+
+    -- Resolved once: the fetch can run for a while, and the checkout after it
+    -- has to land in the repository the fetch wrote to.
+    local directory = util.buffer_directory()
+
+    github.get_pull_request(resolved.owner, resolved.repository, number, function(read_ok, pull)
+      if not read_ok then
+        return agitate_error.throw(pull)
+      end
+
+      local branch = M._checkout_branch(number, pull.head, resolved.owner, resolved.repository)
+
+      if not branch then
+        return agitate_error.throw('core.pr.Checkout -- Error: GitHub reported no head branch for #' .. number .. '.')
+      end
+
+      util.git_async({ 'rev-parse', '--verify', '--quiet', 'refs/heads/' .. branch }, {
+        directory = directory,
+        register = false,
+      }, function(_, exists)
+        -- A refusal rather than a force. `fetch` into an existing branch can
+        -- discard commits that exist nowhere else, and the user can rename or
+        -- delete the branch themselves if that is what they meant.
+        if exists then
+          return agitate_error.throw(
+            'core.pr.Checkout -- Error: `' .. branch .. '` already exists here. Rename or delete it first, then check #' .. number .. ' out again.'
+          )
+        end
+
+        -- `pull/N/head` works whether or not the head is a fork, which is why
+        -- it is fetched rather than the head repository.
+        util.git_async({ 'fetch', 'origin', 'pull/' .. number .. '/head:' .. branch }, {
+          directory = directory,
+          label = 'fetch pull/' .. number .. '/head',
+          progress = true,
+        }, function(fetch_output, fetch_ok, fetch_cancelled)
+          if not fetch_ok then
+            if fetch_cancelled then
+              return vim.notify('Cancelled. #' .. number .. ' was not fetched.', vim.log.levels.INFO)
+            end
+
+            return agitate_error.throw('core.pr.Checkout -- Error: could not fetch #' .. number .. '.\n' .. table.concat(fetch_output, '\n'))
+          end
+
+          util.git_async({ 'checkout', '--', branch }, {
+            directory = directory,
+            label = 'checkout ' .. branch,
+          }, function(checkout_output, checkout_ok, checkout_cancelled)
+            if not checkout_ok then
+              if checkout_cancelled then
+                return vim.notify('Cancelled. `' .. branch .. '` was fetched but not checked out.', vim.log.levels.INFO)
+              end
+
+              -- A dirty working tree lands here, which git explains better
+              -- than this could, so its own words are what the user reads.
+              return agitate_error.throw(
+                'core.pr.Checkout -- Error: fetched #'
+                  .. number
+                  .. ' into `'
+                  .. branch
+                  .. '`, but could not check it out.\n'
+                  .. table.concat(checkout_output, '\n')
+              )
+            end
+
+            vim.notify('Checked #' .. number .. ' out as `' .. branch .. '`.', vim.log.levels.INFO)
+          end)
+        end)
+      end)
+    end)
   end)
 end
 

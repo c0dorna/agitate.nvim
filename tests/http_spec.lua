@@ -533,3 +533,18 @@ describe('service.http header capture', function()
     assert.is_nil(captured)
   end)
 end)
+
+describe('service.http accept', function()
+  local http = require('agitate.service.http')
+
+  it('asks for the GitHub JSON media type by default', function()
+    assert.is_truthy(http._build_config(nil):find('header = "Accept: application/vnd.github+json"', 1, true))
+  end)
+
+  it('sends the media type the request named instead', function()
+    local config = http._build_config(nil, 'application/vnd.github.diff')
+
+    assert.is_truthy(config:find('header = "Accept: application/vnd.github.diff"', 1, true))
+    assert.is_nil(config:find('vnd.github+json', 1, true))
+  end)
+end)
