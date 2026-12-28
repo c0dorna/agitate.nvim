@@ -19,6 +19,7 @@ context and the action. Example:
 
 - **Repo**: Actions that affect the repository as a whole.
 - **Branch**: Actions that affect the branches of the repository.
+- **Pr**: Actions on the pull requests of the repository.
 
 You can easily verify what the commands are and what they do by looking at the
 [files in the `api` directory](./lua/agitate/api). But here's a quick overview:
@@ -63,6 +64,32 @@ You can easily verify what the commands are and what they do by looking at the
   Takes `-u` for the username, defaulting to the configured one.
 
 All three ask before replacing a file that already exists.
+
+#### Pr
+
+These work out the repository from the `origin` remote, so inside a checkout
+you rarely need to name it. `-u` and `-r` override the owner and repository
+anywhere below.
+
+- `:AgitatePrCreate` - Open a new pull request.  
+  Takes `-H` for the head branch and `-B` for the base, in that order if you
+  pass them positionally. Head defaults to the current branch and base to the
+  repository's default branch.  
+  Opens a scratch buffer: the first line is the title, the rest is the body.
+
+- `:AgitatePrList` - List the pull requests. Takes `-s` for the state.  
+  In the list: `<CR>` views, `o` opens in the browser, `c` comments, `m` merges
+  and `q` quits.
+
+- `:AgitatePrView` - View a pull request and its comments. Takes `-n`.
+
+- `:AgitatePrComment` - Comment on a pull request. Takes `-n`.
+
+- `:AgitatePrMerge` - Merge a pull request.  
+  Takes `-n` and `-m` for the method (`merge`, `squash` or `rebase`,
+  defaulting to `merge`).  
+  Refuses when GitHub reports the pull request as unmergeable, and asks for
+  confirmation before merging.
 
 #### Branch
 
@@ -192,7 +219,8 @@ Features planned for implementation
       about the format before it can be generated.
 
 - [ ] Issues & PRs:
-  - todo!()
+  - [ ] Open, list, view, comment on, close and reopen issues.
+  - [x] Open, list, view, comment on and merge pull requests.
 
 - [ ] Project functions:
   - Blocked. The classic Projects REST API has been sunset and Projects V2 is
