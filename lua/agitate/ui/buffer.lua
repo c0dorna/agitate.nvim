@@ -72,7 +72,7 @@ end
 ---submission went. Closing it on write threw the text away whenever the request
 ---failed, and `:wq` could end Neovim before the request was sent.
 ---
----@param opts table `{ name = string, help = string[]|nil, initial = string[]|nil, raw = boolean|nil }`
+---@param opts table `{ name = string, help = string[]|nil, initial = string[]|nil, raw = boolean|nil, submit_empty = boolean|nil }`
 ---@param callback fun(title: string, body: string, finish: fun(success: boolean)) Called on
 ---submit. `finish(true)` closes the buffer, `finish(false)` keeps it for another try.
 function M.open(opts, callback)
@@ -139,7 +139,11 @@ function M.open(opts, callback)
       if opts.raw then
         local text = table.concat(lines, '\n')
 
-        title, body = text:match('%S') and '' or nil, text
+        -- `submit_empty` hands an empty buffer to the caller instead of
+        -- refusing it here. A review verdict decides for itself whether a body
+        -- is required: an approval needs none, the other two do, and only the
+        -- caller knows which verdict was picked.
+        title, body = (opts.submit_empty or text:match('%S')) and '' or nil, text
       else
         title, body = M.parse(lines)
       end

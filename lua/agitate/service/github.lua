@@ -488,4 +488,46 @@ function M.set_issue_state(access_token, owner, repository, number, state, callb
   }, (state == 'closed' and 'close' or 'reopen') .. ' issue #' .. number, 200, callback)
 end
 
+---Opens or closes a pull request.
+---
+---Separate from `set_issue_state` despite the identical body. The issues
+---endpoint does accept a pull request number, but it answers with the issue
+---representation, which carries neither the `merged` flag nor the head and
+---base refs, so a caller reading the result back cannot tell what it acted
+---on.
+---@param access_token string
+---@param owner string
+---@param repository string
+---@param number number The pull request number
+---@param state string `closed` or `open`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.set_pull_request_state(access_token, owner, repository, number, state, callback)
+  M.call(access_token, {
+    path = 'repos/' .. owner .. '/' .. repository .. '/pulls/' .. number,
+    method = 'PATCH',
+    body = { state = state },
+  }, (state == 'closed' and 'close' or 'reopen') .. ' pull request #' .. number, 200, callback)
+end
+
+---Submits a review verdict on a pull request.
+---
+---201 would be the obvious status for something created, but GitHub answers a
+---submitted review with 200.
+---@param access_token string
+---@param owner string
+---@param repository string
+---@param number number The pull request number
+---`commit_id` is what binds the verdict to a commit. Without it GitHub
+---attaches the review to whatever the head is when the request lands, which
+---is not necessarily what the reviewer read.
+---@param review table `{ event = string, body = string|nil, commit_id = string|nil }`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.create_review(access_token, owner, repository, number, review, callback)
+  M.call(access_token, {
+    path = 'repos/' .. owner .. '/' .. repository .. '/pulls/' .. number .. '/reviews',
+    method = 'POST',
+    body = { event = review.event, body = review.body, commit_id = review.commit_id },
+  }, 'review pull request #' .. number, 200, callback)
+end
+
 return M

@@ -143,6 +143,24 @@ anywhere below.
   Refuses when GitHub reports the pull request as unmergeable, and asks for
   confirmation before merging.
 
+- `:AgitatePrClose` / `:AgitatePrReopen` - Close or reopen a pull request.
+  Takes `-n`.  
+  Neither asks for confirmation, since both are reversible. The notification
+  reports the state GitHub came back with, so closing something already closed
+  says so.
+
+- `:AgitatePrReview` - Submit a review verdict. Takes `-n`.  
+  Pick approve, request changes or comment, then write the review in the
+  buffer that opens. Anything but an approval needs a body, which is checked
+  before the request so a refusal cannot take the text with it.
+
+- `:AgitatePrApprove` - Approve a pull request. Takes `-n`.  
+  No picker and no buffer, since an approval needs no body.
+
+Both read the pull request first and pin the verdict to the commit that is at
+its head, so the notification names what the review landed on. Neither submits
+when that read fails.
+
 #### Issue
 
 Every issue command works out the repository from the `origin` remote, so

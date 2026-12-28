@@ -31,6 +31,10 @@ function M.setup()
   command('AgitatePrView', 'View', 'View a single pull request and its comments')
   command('AgitatePrComment', 'Comment', 'Comment on a pull request')
   command('AgitatePrMerge', 'Merge', 'Merge a pull request')
+  command('AgitatePrClose', 'Close', 'Close a pull request')
+  command('AgitatePrReopen', 'Reopen', 'Reopen a closed pull request')
+  command('AgitatePrReview', 'Review', 'Submit a review verdict on a pull request')
+  command('AgitatePrApprove', 'Approve', 'Approve a pull request')
 end
 
 return M

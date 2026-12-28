@@ -111,6 +111,27 @@ describe('core.pr', function()
       assert.are.equal('octocat:main', stripped)
     end)
   end)
+
+  describe('plan_review', function()
+    it('allows an approval with no body', function()
+      local ok = pr._plan_review('APPROVE', '')
+
+      assert.is_true(ok)
+    end)
+
+    it('refuses a request for changes with no body', function()
+      local ok, reason = pr._plan_review('REQUEST_CHANGES', '')
+
+      assert.is_false(ok)
+      assert.is_truthy(reason:find('body', 1, true))
+    end)
+
+    it('treats a whitespace only body as empty', function()
+      local ok = pr._plan_review('COMMENT', '  \n\t\n ')
+
+      assert.is_false(ok)
+    end)
+  end)
 end)
 
 describe('core.pr submission', function()
@@ -162,4 +183,172 @@ describe('core.pr submission', function()
       assert.is_false(vim.api.nvim_buf_is_valid(buffer))
     end)
   end
+end)
+
+describe('core.pr state', function()
+  local http = require('agitate.service.http')
+  local core = require('agitate.core.pr')
+  local original_request, original_notify, original_options, original_select
+  local captured, requests, notified, response, pull_response
+
+  before_each(function()
+    original_request, original_notify = http.request, vim.notify
+    original_select = vim.ui.select
+    original_options = require('agitate.config').options
+    require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
+
+    captured, requests, notified = nil, {}, ''
+    response = { status = 200, body = { number = 7, state = 'closed' }, raw = '{}' }
+    pull_response = { status = 200, body = { number = 7, state = 'open', head = { sha = 'abc1234def5678' } }, raw = '{}' }
+
+    vim.notify = function(message)
+      notified = notified .. tostring(message)
+    end
+
+    http.request = function(request, callback)
+      captured = request
+      requests[#requests + 1] = request
+
+      -- `github.get` sends no method at all, so a nil one is the read of the
+      -- pull request that the review path makes before it submits.
+      if request.method == nil then
+        return callback(true, pull_response)
+      end
+
+      callback(true, response)
+    end
+  end)
+
+  after_each(function()
+    http.request, vim.notify = original_request, original_notify
+    vim.ui.select = original_select
+    require('agitate.config').options = original_options
+    -- The review editor leaves a named buffer behind, and the dismissal test
+    -- asserts that no editor was opened by reading the current buffer's name.
+    vim.cmd('silent! %bwipeout!')
+  end)
+
+  it('closes a pull request through the pulls endpoint', function()
+    core.Close({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal('PATCH', captured.method)
+    assert.is_truthy(captured.url:find('repos/acme/agitate/pulls/7', 1, true))
+    assert.are.same({ state = 'closed' }, captured.body)
+  end)
+
+  it("reports GitHub's reason when a merged pull request cannot be reopened", function()
+    response = { status = 422, body = { message = 'Unprocessable Entity' }, raw = '{}' }
+
+    core.Reopen({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('Unprocessable Entity', 1, true))
+  end)
+
+  -- The state answered diverges from the state requested on purpose. With both
+  -- reading `closed`, an implementation that echoed the request would pass.
+  it('reports the state GitHub returned rather than asserting the action', function()
+    response = { status = 200, body = { number = 7, state = 'open' }, raw = '{}' }
+
+    core.Close({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('#7', 1, true))
+    assert.is_truthy(notified:find('open', 1, true))
+  end)
+
+  it('submits the chosen verdict with the typed body', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice('Request changes')
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    local buffer = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(buffer, 0, -1, false, { 'Needs work' })
+    vim.cmd('write')
+
+    assert.is_truthy(captured.url:find('pulls/7/reviews', 1, true))
+    assert.are.same({ event = 'REQUEST_CHANGES', body = 'Needs work', commit_id = 'abc1234def5678' }, captured.body)
+  end)
+
+  -- Most `vim.ui.select` frontends put the cursor on the first item, so the
+  -- first verdict is one keystroke away. Submitting an empty approval now
+  -- works, which means the first item must not be the one that approves.
+  it('does not offer approve under the cursor', function()
+    local offered
+
+    vim.ui.select = function(items, _, on_choice)
+      offered = items
+      on_choice(nil)
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal('Comment', offered[1])
+  end)
+
+  it('refuses a whitespace only review body, naming the verdict', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice('Request changes')
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    vim.api.nvim_buf_set_lines(vim.api.nvim_get_current_buf(), 0, -1, false, { '  ', '\t' })
+    vim.cmd('write')
+
+    assert.are.equal(0, #requests)
+    assert.is_truthy(notified:find('requesting changes', 1, true))
+  end)
+
+  it('submits an empty approval written from the picker', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice('Approve')
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    vim.cmd('write')
+
+    assert.are.same({ event = 'APPROVE', body = '', commit_id = 'abc1234def5678' }, captured.body)
+  end)
+
+  it('does nothing when the verdict picker is dismissed', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice(nil)
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_nil(captured)
+    assert.are.equal('', vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()))
+  end)
+
+  it('approves with no editor at all', function()
+    core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.same({ event = 'APPROVE', commit_id = 'abc1234def5678' }, captured.body)
+  end)
+
+  it('names the commit the approval landed on', function()
+    core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('abc1234', 1, true))
+  end)
+
+  it('does not approve what it could not read', function()
+    pull_response = { status = 404, body = { message = 'Not Found' }, raw = '{}' }
+
+    core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal(1, #requests)
+    assert.is_truthy(notified:find('Not Found', 1, true))
+  end)
+
+  it("reports GitHub's refusal of a self approval", function()
+    response = { status = 422, body = { message = 'Can not approve your own pull request' }, raw = '{}' }
+
+    core.Approve({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('your own pull request', 1, true))
+  end)
 end)
