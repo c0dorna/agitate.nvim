@@ -352,12 +352,12 @@ require('agitate').setup({
 
 Features planned for implementation
 
-- [ ] Branch functions:
+- [x] Branch functions:
 
   - [x] Create a new branch from the current one, checkout to it and push it to remote.
   - [x] Delete a branch both locally and from the remote repository.
 
-- [ ] Repository functions:
+- [x] Repository functions:
 
   - [x] Initialize a local repository.
     - [x] Initialize a repository with explicit name parameter
@@ -370,22 +370,24 @@ Features planned for implementation
     - [x] Create private repository
 
   - [x] Add visibility function (change repo public / private)
+  - [x] Clone a repository, in the background and cancellable
 
-- [ ] File generation functions:
+- [x] File generation functions:
   - [x] Add `.gitignore` from GitHub template
   - [x] Add `LICENSE` from GitHub template
-
   - [x] Add `.github/FUNDING.yml`
-  - [ ] Add `MAINTAINERS.md` (?)
-    - Still open. GitHub has no template endpoint for this one, and there is no
-      settled convention for what it should contain, so it needs a decision
-      about the format before it can be generated.
 
-- [ ] Issues & PRs:
-  - [ ] Open, list, view, comment on, close and reopen issues.
-  - [x] Open, list, view, comment on and merge pull requests.
+- [x] Issues & PRs:
   - [x] Open, list, view, comment on, close and reopen issues.
-  - [ ] Pull requests.
+  - [x] Open, list, view, comment on, merge, close and reopen pull requests.
+  - [x] Review a pull request: comment, approve, or request changes.
+  - [x] Check a pull request out, and read it as a diff.
+
+- [x] Everything else a command needs:
+  - [x] Run every git command in the background, with progress and a cancel.
+  - [x] `:checkhealth agitate`, and `:help agitate` generated from this file.
+  - [x] Resolve the access token from a command or from `gh`, so it need not
+        be written down.
 
 - [ ] Project functions:
   - Blocked. The classic Projects REST API has been sunset and Projects V2 is
