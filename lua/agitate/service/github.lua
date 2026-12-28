@@ -20,6 +20,7 @@ if not types_ok then
 end
 
 local http = http_or_err
+local util = require('agitate.util')
 
 ---GitHub's hard ceiling for a page of results.
 local PER_PAGE = 100
@@ -179,6 +180,52 @@ function M.create_repository(access_token, options, callback)
       callback(true, result)
     end
   )
+end
+
+---Changes the visibility of an existing repository.
+---@param access_token string Your GitHub PAT
+---@param owner string The user or organization owning the repository
+---@param repository string The repository name
+---@param is_private boolean `true` makes the repository private, `false` public
+---@param callback fun(ok: boolean, result: table|AgitateError) Completion handler
+function M.set_repository_visibility(access_token, owner, repository, is_private, callback)
+  M.call(access_token, {
+    path = 'repos/' .. owner .. '/' .. repository,
+    method = 'PATCH',
+    body = { private = is_private },
+  }, 'change the visibility of `' .. owner .. '/' .. repository .. '`', 200, callback)
+end
+
+---Lists the names of every available `.gitignore` template.
+---@param access_token string|nil
+---@param callback fun(ok: boolean, result: string[]|AgitateError)
+function M.list_gitignore_templates(access_token, callback)
+  M.get(access_token, 'gitignore/templates', 'list the gitignore templates', callback)
+end
+
+---Fetches one `.gitignore` template.
+---@param access_token string|nil
+---@param name string The template name, as returned by `list_gitignore_templates`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.get_gitignore_template(access_token, name, callback)
+  -- Encoded: GitHub has a `C++` template, and a name containing `#` or a
+  -- space would change which endpoint is reached rather than failing visibly.
+  M.get(access_token, 'gitignore/templates/' .. util.encode_path_segment(name), 'fetch the gitignore template `' .. name .. '`', callback)
+end
+
+---Lists the licenses GitHub can supply.
+---@param access_token string|nil
+---@param callback fun(ok: boolean, result: table[]|AgitateError)
+function M.list_licenses(access_token, callback)
+  M.get(access_token, 'licenses', 'list the available licenses', callback)
+end
+
+---Fetches one license, including its full text.
+---@param access_token string|nil
+---@param key string The license key, such as `mit`
+---@param callback fun(ok: boolean, result: table|AgitateError)
+function M.get_license(access_token, key, callback)
+  M.get(access_token, 'licenses/' .. util.encode_path_segment(key), 'fetch the license `' .. key .. '`', callback)
 end
 
 ---Fetches every page of a list endpoint.

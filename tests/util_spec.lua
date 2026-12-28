@@ -164,6 +164,30 @@ describe('util', function()
     end)
   end)
 
+  describe('build_github_remote_url', function()
+    it('builds an https remote by default', function()
+      assert.are.equal('https://github.com/octocat/hello.git', util.build_github_remote_url('octocat', 'hello'))
+    end)
+
+    it('builds an https remote when asked explicitly', function()
+      assert.are.equal('https://github.com/octocat/hello.git', util.build_github_remote_url('octocat', 'hello', 'https'))
+    end)
+
+    it('builds the scp style form for ssh', function()
+      assert.are.equal('git@github.com:octocat/hello.git', util.build_github_remote_url('octocat', 'hello', 'ssh'))
+    end)
+
+    it('rejects an unrecognised protocol instead of assuming https', function()
+      assert.is_false(pcall(util.build_github_remote_url, 'octocat', 'hello', 'htps'))
+    end)
+
+    it('always ends in .git', function()
+      for _, protocol in ipairs({ 'https', 'ssh' }) do
+        assert.is_truthy(util.build_github_remote_url('octocat', 'hello', protocol):find('%.git$'))
+      end
+    end)
+  end)
+
   describe('build_github_html_url', function()
     it('builds a url with no trailing slash', function()
       assert.are.equal('https://github.com/octocat/hello', util.build_github_html_url('octocat', 'hello'))
@@ -205,7 +229,9 @@ describe('util', function()
 
       local previous_buffer = vim.api.nvim_get_current_buf()
 
-      vim.cmd('edit ' .. vim.fn.fnameescape(directory .. '/file.txt'))
+      -- A buffer of its own. `:edit` takes over an empty current one, which then stays
+      -- behind and decides the repository for every spec after this.
+      vim.api.nvim_set_current_buf(vim.fn.bufadd(directory .. '/file.txt'))
       local resolved = util.buffer_directory()
       vim.api.nvim_set_current_buf(previous_buffer)
 
