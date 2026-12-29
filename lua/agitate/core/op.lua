@@ -148,6 +148,33 @@ local function open_target(record)
   end
 end
 
+---Runs again what an operation was started by.
+---
+---The command, not the process. A clone that failed on authentication has to
+---resolve a credential again, and a step that belonged to a chain has to bring
+---its continuation with it, so re-running the stored argument vector would
+---half-finish the work and report success. `vim.cmd` takes the arguments as a
+---list, which quotes nothing: a destination with a space in it survives.
+---
+---The original record is left as it finished. The retry is a new operation
+---with a new id, so the registry shows both attempts.
+---@param record table
+function M._retry(record)
+  local reason = view.retry_reason(record)
+
+  if reason then
+    return vim.notify(reason, vim.log.levels.WARN)
+  end
+
+  local arguments = record.inputs.args or {}
+
+  -- Said out loud before it runs. The registry has no undo, and `r` next to
+  -- `x` on a keyboard is close enough that the user should see what started.
+  vim.notify('Retrying `:' .. vim.trim(record.inputs.command .. ' ' .. table.concat(arguments, ' ')) .. '`.', vim.log.levels.INFO)
+
+  vim.cmd({ cmd = record.inputs.command, args = arguments })
+end
+
 ---List what Agitate has in flight, and what it finished recently
 function M.List()
   view.highlights()
@@ -163,7 +190,8 @@ function M.List()
       M._redraw(buffer)
     end,
     ['r'] = function(record)
-      vim.notify(view.retry_reason(record) or 'Nothing to retry.', vim.log.levels.WARN)
+      M._retry(record)
+      M._redraw(buffer)
     end,
     ['o'] = open_target,
   }
