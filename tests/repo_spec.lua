@@ -28,6 +28,10 @@ describe('core.repo clone', function()
     runs, options_of, notified, cancelled, deleted, existing = {}, {}, '', false, {}, {}
     lookups, quiet_asks, full_asks, cached_token, visibility, invalidations = {}, 0, 0, nil, { known = true, public = false }, 0
 
+    -- The working directory exists, which is what stops the walk looking for
+    -- the directories a clone has to create.
+    existing['/tmp/work'] = true
+
     token.cached = function()
       return cached_token
     end
@@ -495,6 +499,32 @@ describe('core.repo clone', function()
       assert.is_true(found)
     end)
 
+    -- git creates every directory on the way to the destination, so a cancel
+    -- that leaves anything behind leaves the whole chain of them, not the one
+    -- the clone was named after.
+    it('removes the directories the clone had to create, not only the last', function()
+      cancelled = true
+
+      -- git made the whole chain and, asked to stop, removed the clone it had
+      -- created at the end of it. The directories leading there are what is
+      -- left, and nothing but this command put them there.
+      util.git_async = function(argv, opts, callback)
+        runs[#runs + 1] = argv
+        options_of[argv[1]] = opts
+
+        existing['/tmp/work/nested'] = true
+        existing['/tmp/work/nested/deeper'] = true
+
+        callback({}, false, true)
+
+        return 1
+      end
+
+      core.Clone({ 'octocat/agitate', 'nested/deeper/agitate' })
+
+      assert.are.same({ { path = '/tmp/work/nested', flags = 'rf' } }, deleted)
+    end)
+
     -- The ordinary case: `SIGTERM` first, and git removes the directory it
     -- created before it exits. Deleting nothing is the whole job, so reporting
     -- a failure for it told the user to clean up something already gone.
@@ -519,5 +549,88 @@ describe('core.repo clone', function()
         end
       end
     end)
+  end)
+end)
+
+describe('core.repo init', function()
+  local core = require('agitate.core.repo')
+  local util = require('agitate.util')
+  local token = require('agitate.service.token')
+  local original = {}
+  local sequences, written, notified, cwd, login
+
+  before_each(function()
+    original = {
+      sequence = util.git_sequence,
+      username = token.username,
+      notify = vim.notify,
+      writefile = vim.fn.writefile,
+      getcwd = vim.fn.getcwd,
+      options = require('agitate.config').options,
+    }
+
+    require('agitate').setup({})
+
+    sequences, written, notified, cwd, login = {}, {}, '', '/tmp/first', nil
+
+    vim.notify = function(message)
+      notified = notified .. tostring(message)
+    end
+
+    vim.fn.getcwd = function()
+      return cwd
+    end
+
+    vim.fn.writefile = function(lines, path)
+      written[#written + 1] = { lines = lines, path = path }
+
+      return 0
+    end
+
+    token.username = function(callback)
+      login = callback
+    end
+
+    util.git_sequence = function(steps, opts)
+      sequences[#sequences + 1] = { steps = steps, opts = opts }
+    end
+  end)
+
+  after_each(function()
+    util.git_sequence, token.username, vim.notify = original.sequence, original.username, original.notify
+    vim.fn.writefile, vim.fn.getcwd = original.writefile, original.getcwd
+    require('agitate.config').options = original.options
+  end)
+
+  -- The login can take seconds, and the user is free to move in the meantime.
+  -- Everything the command does has to happen where it was invoked: the
+  -- repository is named after that directory, so initialising a different one
+  -- would push the wrong name to the wrong place.
+  it('initialises the directory the command was given in, not the one it ends in', function()
+    core.Init({})
+
+    assert.are.equal(0, #sequences)
+
+    cwd = '/tmp/second'
+    login('octocat', 'gh')
+
+    assert.are.equal('/tmp/first', sequences[1].opts.directory)
+    assert.are.equal('/tmp/first/README.md', written[1].path)
+    assert.are.same({ '# first' }, written[1].lines)
+  end)
+
+  it('names the remote after the account it resolved', function()
+    core.Init({})
+    login('octocat', 'gh')
+
+    local remote
+
+    for _, step in ipairs(sequences[1].steps) do
+      if step[1] == 'remote' then
+        remote = step[4]
+      end
+    end
+
+    assert.are.equal('https://github.com/octocat/first.git', remote)
   end)
 end)

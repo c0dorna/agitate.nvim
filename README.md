@@ -159,8 +159,8 @@ anywhere below.
   Opens a scratch buffer: the first line is the title, the rest is the body.
 
 - `:AgitatePrList` - List the pull requests. Takes `-s` for the state.  
-  In the list: `<CR>` views, `o` opens in the browser, `c` comments, `m` merges
-  and `q` quits.
+  In the list: `<CR>` views, `o` opens in the browser, `c` comments, `m` merges,
+  `x` closes and `q` quits.
 
 - `:AgitatePrView` - View a pull request and its comments. Takes `-n`.
 
@@ -250,11 +250,12 @@ and repository anywhere below.
   the last five minutes.  
   In the list: `<CR>` shows what an operation has written, `x` cancels it, `r`
   retries it, `o` opens what it concerns, `C` forgets the finished ones and `q`
-  quits. A retry re-runs the command the operation was started by, as a new
-  entry in the list, and says what it re-ran before it starts. Not everything
-  can be retried: a step that belonged to a longer command would half-finish
-  it, and a request keeps nothing to re-run yet. The list says which it is when
-  you press the key.  
+  quits. Reading an operation's output does not close the list: `q` there comes
+  back to it. A retry re-runs the command the operation was started by, as a
+  new entry in the list, and says what it re-ran before it starts. Not
+  everything can be retried: a step that belonged to a longer command would
+  half-finish it, and a request keeps nothing to re-run yet. The list says
+  which it is when you press the key.  
   Running work shows how long it has been going, finished work how long before
   the record is forgotten. Work that reports a fraction gets a bar and the name
   of the phase it is measuring, since a clone runs two of them and the bar

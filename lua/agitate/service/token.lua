@@ -1,5 +1,15 @@
 local M = {}
 
+---How each source is named where one is reported to the user.
+---
+---Here rather than in each reporter: `:AgitateTokenReload` and the health
+---report both name them, and two copies of a user-visible vocabulary drift.
+M.SOURCES = {
+  config = 'the configured `github_access_token`',
+  command = '`github_access_token_cmd`',
+  gh = '`gh auth token`',
+}
+
 ---Milliseconds a token command gets before it is killed.
 local TIMEOUT = 10000
 

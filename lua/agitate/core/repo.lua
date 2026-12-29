@@ -153,18 +153,36 @@ function M.Init(optional_parameters)
     return agitate_error.throw('core.repo.Init -- Error: undefined GitHub username or repository name')
   end
 
+  -- Resolved once, before anything can move. `Init` initialises the directory
+  -- the user was in when they typed the command, and the repository is named
+  -- after it, so reading it again after an asynchronous login would let a `:cd`
+  -- in that window initialise one directory under another one's name. The
+  -- README is written here rather than by git, so it has to agree.
+  local directory = vim.fn.getcwd()
+
   if not github_username then
     -- Asked before anything is written or committed, so a run that cannot
     -- name its remote stops before it has touched the working tree. The
-    -- repository name is already settled, so the retry only needs the login.
+    -- repository name and the directory are already settled, so the retry
+    -- only needs the login.
     return require('agitate.service.token').username(function(login)
       if not login then
         return agitate_error.throw('core.repo.Init -- Error: undefined GitHub username or repository name')
       end
 
-      M.Init({ '-r', github_repository_name, '-u', login })
+      M._init(github_repository_name, login, directory)
     end)
   end
+
+  M._init(github_repository_name, github_username, directory)
+end
+
+---Initialises a repository once its name, account and directory are settled.
+---@param github_repository_name string
+---@param github_username string
+---@param directory string The directory the command was invoked in
+function M._init(github_repository_name, github_username, directory)
+  local options = require('agitate.config').options
 
   -- The option is documented and typed as optional, so an absent value means
   -- the default rather than a mistake. Only a value that is present and wrong
@@ -185,7 +203,7 @@ function M.Init(optional_parameters)
   -- ran through a shell with the repository name interpolated unescaped. The
   -- result is checked, so a readonly directory is reported here rather than
   -- surfacing as a confusing `git add` failure two steps later.
-  if vim.fn.writefile({ '# ' .. github_repository_name }, 'README.md', 'a') ~= 0 then
+  if vim.fn.writefile({ '# ' .. github_repository_name }, directory .. '/README.md', 'a') ~= 0 then
     return agitate_error.throw('core.repo.Init -- Error: could not write README.md')
   end
   -- Run through git directly rather than `:G`. Every one of these
@@ -212,12 +230,10 @@ function M.Init(optional_parameters)
     { 'push', '-u', 'origin', 'main', opts = { progress = true } },
   }
 
-  -- Explicitly the working directory, not the buffer's. `Init` initialises the
-  -- directory the user is in, and its README is written relative to `getcwd()`,
-  -- so letting git resolve the buffer's directory instead would split one
-  -- command across two places: README here, `git init` there.
-  local directory = vim.fn.getcwd()
-
+  -- Explicitly the directory the command was given in, not the buffer's.
+  -- `Init` initialises where the user is, and its README is written there, so
+  -- letting git resolve the buffer's directory instead would split one command
+  -- across two places: README here, `git init` there.
   util.git_sequence(steps, { directory = directory }, function(ran, step, output, cancelled)
     if not ran then
       -- Nothing is undone. The steps that ran left ordinary git state the user
@@ -380,6 +396,33 @@ function M._clone_destination(value, repository)
   return (target:gsub('(.)/+$', '%1'))
 end
 
+---The topmost directory a clone will have to create to reach its destination.
+---
+---git creates every directory on the way, so a clone into `a/b/repo` where `a`
+---does not exist creates three. A cancel that leaves anything behind leaves
+---all of them, and removing only the last one leaves empty directories the
+---user never asked for. Walking up stops at the first one that already exists,
+---which is the user's and is never touched.
+---@param destination string Absolute path
+---@return string
+function M._clone_root(destination)
+  local path = destination
+  local parent = path:match('^(.+)/[^/]+$')
+
+  while parent and vim.fn.isdirectory(parent) == 0 do
+    path, parent = parent, parent:match('^(.+)/[^/]+$')
+  end
+
+  -- Belt and braces. Reaching the top of the tree means nothing on the way
+  -- existed, which cannot happen for a real destination under a real working
+  -- directory, and removing a directory at that level would be catastrophic.
+  if not parent then
+    return destination
+  end
+
+  return path
+end
+
 ---Clones a GitHub repository.
 ---@param optional_parameters? string[] Parameters can be passed in order or explicitly
 ---with their corresponding flags:
@@ -462,6 +505,10 @@ function M.Clone(optional_parameters)
   local url = util.build_github_remote_url(owner, repository, protocol)
   local service_token = require('agitate.service.token')
 
+  -- Read before the clone runs, while the answer is still "what was here
+  -- before Agitate touched anything".
+  local created_root = M._clone_root(destination)
+
   local function clone(token)
     local record = operations.get(id)
 
@@ -472,7 +519,7 @@ function M.Clone(optional_parameters)
       return vim.notify('Clone cancelled.', vim.log.levels.INFO)
     end
 
-    M._clone(url, destination, token, id)
+    M._clone(url, destination, token, id, created_root)
   end
 
   -- ssh authenticates with the user's keys, so there is nothing to ask about
@@ -519,7 +566,8 @@ end
 ---@param destination string
 ---@param token string|nil
 ---@param id number|nil The record registered before the resolution
-function M._clone(url, destination, token, id)
+---@param created_root string|nil The topmost directory the clone had to create
+function M._clone(url, destination, token, id, created_root)
   local env = {
     -- Not optional. Cloning a private repository over https makes git ask for
     -- credentials, and under `vim.system` there is no terminal to ask on, so
@@ -565,7 +613,7 @@ function M._clone(url, destination, token, id)
     end
 
     if cancelled then
-      return M._clean_clone(destination)
+      return M._clean_clone(created_root or destination)
     end
 
     local reported = table.concat(output, '\n')
@@ -613,7 +661,7 @@ end
 ---removes the partial clone it created before it exits, so only a clone that
 ---had to be killed outright leaves a directory behind. Reporting that as a
 ---removal that failed told the user to clean up something already gone.
----@param destination string
+---@param destination string What to remove: the clone, or the topmost directory created to hold it
 function M._clean_clone(destination)
   if vim.fn.isdirectory(destination) == 0 then
     return vim.notify('Cancelled. Nothing was left behind at ' .. destination .. '.', vim.log.levels.INFO)

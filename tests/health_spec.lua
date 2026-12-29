@@ -184,6 +184,31 @@ describe('health', function()
     assert.is_truthy(said():find('acme/agitate', 1, true))
   end)
 
+  -- "Pass `-u` and `-r`" is the same advice either way, but a user in a GitLab
+  -- checkout is told the remote was read and not understood, rather than left
+  -- wondering whether Agitate saw it at all.
+  it('names a remote it found but could not read as a GitHub one', function()
+    util.origin_repository = function(callback)
+      callback(nil, nil, 'git@gitlab.com:acme/agitate.git')
+    end
+
+    health.check()
+
+    assert.is_truthy(said():find('gitlab.com', 1, true))
+    assert.is_truthy(said():find('not a GitHub remote', 1, true))
+  end)
+
+  -- The scopes are a network call made after the token answers, so on a warm
+  -- cache the token line is in place and this one is still outstanding.
+  it('reports the account lookup as pending while it runs', function()
+    github.call = function() end
+
+    health.check()
+
+    assert.is_truthy(said():find('scopes', 1, true))
+    assert.is_truthy(said():find('pending', 1, true))
+  end)
+
   it('warns when the directory has no GitHub origin', function()
     util.origin_repository = function(callback)
       callback(nil, nil)

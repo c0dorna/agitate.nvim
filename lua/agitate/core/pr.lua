@@ -22,6 +22,26 @@ end
 local util = util_or_err
 local github = github_or_err
 
+---Reports whether two owner and repository pairs name the same repository.
+---
+---Compared without case. GitHub treats both halves as case insensitive, so
+---`Acme/Agitate` and `acme/agitate` are one repository: refusing `-u Acme` in
+---a clone of `acme/agitate`, or reading a pull request from the repository
+---itself as one from a fork, is this plugin inventing a distinction GitHub
+---does not make.
+---@param owner_a string|nil
+---@param repository_a string|nil
+---@param owner_b string|nil
+---@param repository_b string|nil
+---@return boolean
+local function same_repository(owner_a, repository_a, owner_b, repository_b)
+  if not owner_a or not repository_a or not owner_b or not repository_b then
+    return false
+  end
+
+  return owner_a:lower() == owner_b:lower() and repository_a:lower() == repository_b:lower()
+end
+
 local editor = require('agitate.ui.buffer')
 local list = require('agitate.ui.list')
 local document = require('agitate.ui.document')
@@ -383,7 +403,7 @@ function M.List(optional_parameters)
         name = 'agitate://prs/' .. resolved.owner .. '/' .. resolved.repository,
         entries = pulls,
         help = {
-          '<CR> view   o open in browser   c comment   m merge   q quit',
+          '<CR> view   o open in browser   c comment   m merge   x close   q quit',
         },
         keymaps = {
           ['<CR>'] = function(entry)
@@ -401,6 +421,11 @@ function M.List(optional_parameters)
           end,
           ['m'] = function(entry)
             M._merge(resolved, entry.number, 'merge')
+          end,
+          -- Closing is reversible and `core.issue.List` has always offered it
+          -- on the same key, so the two lists read the same way.
+          ['x'] = function(entry)
+            M._close(resolved, entry.number)
           end,
         },
       })
@@ -653,6 +678,14 @@ function M.Review(optional_parameters)
 
       local event = REVIEW_EVENTS[label]
 
+      -- A `vim.ui.select` frontend hands back whatever it likes, and a label
+      -- that is not one of these has no GitHub verdict behind it. Opening the
+      -- editor anyway submitted a review with no event and then failed while
+      -- formatting the confirmation, after the request had already gone.
+      if not event then
+        return agitate_error.throw('core.pr.Review -- Error: `' .. tostring(label) .. '` is not a review verdict.')
+      end
+
       editor.open({
         name = 'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/' .. number .. '/review',
         -- `raw`, as a comment is: a review has no title, and the title split
@@ -732,6 +765,13 @@ function M.Diff(optional_parameters)
         return agitate_error.throw(result)
       end
 
+      -- A pull request that changes nothing answers 200 with an empty body,
+      -- which splits to one blank line. Opening a read only buffer with that
+      -- in it looks exactly like a command that failed without saying so.
+      if vim.trim(result) == '' then
+        return vim.notify('#' .. number .. ' changes nothing.', vim.log.levels.INFO)
+      end
+
       scratch.show(
         'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/' .. number .. '.diff',
         'diff',
@@ -751,21 +791,28 @@ end
 ---@param owner string
 ---@param repository string
 ---@return string|nil branch
+---@return string|nil refusal Why there is no branch, phrased to follow "Error: "
 function M._checkout_branch(number, head, owner, repository)
   local ref = (head or {}).ref
 
   if type(ref) ~= 'string' or ref == '' then
-    return nil
+    return nil, 'GitHub reported no head branch for #' .. number .. '.'
   end
 
   local full_name = ((head or {}).repo or {}).full_name
-  local branch = full_name == owner .. '/' .. repository and ref or ('pr-' .. number .. '-' .. ref)
+  local head_owner, head_repository
+
+  if type(full_name) == 'string' then
+    head_owner, head_repository = full_name:match('^([^/]+)/([^/]+)$')
+  end
+
+  local branch = same_repository(head_owner, head_repository, owner, repository) and ref or ('pr-' .. number .. '-' .. ref)
 
   -- A name beginning with `-` would be read as an option by every git command
   -- it is handed to. git refuses to create such a branch, so this only guards
   -- against a head ref that arrives looking like one.
   if branch:sub(1, 1) == '-' then
-    return nil
+    return nil, 'the head branch of #' .. number .. ' begins with `-`, which git reads as an option rather than a name.'
   end
 
   return branch
@@ -793,7 +840,7 @@ function M.Checkout(optional_parameters)
     -- pull request read from anywhere else would otherwise fetch whatever
     -- carries that number here, which is a different pull request.
     util.origin_repository(function(origin_owner, origin_repository)
-      if origin_owner ~= resolved.owner or origin_repository ~= resolved.repository then
+      if not same_repository(origin_owner, origin_repository, resolved.owner, resolved.repository) then
         return agitate_error.throw(
           'core.pr.Checkout -- Error: `origin` here is '
             .. (origin_owner and origin_owner .. '/' .. origin_repository or 'not a GitHub remote')
@@ -820,10 +867,10 @@ function M._checkout(resolved, number, directory)
       return agitate_error.throw(pull)
     end
 
-    local branch = M._checkout_branch(number, pull.head, resolved.owner, resolved.repository)
+    local branch, refusal = M._checkout_branch(number, pull.head, resolved.owner, resolved.repository)
 
     if not branch then
-      return agitate_error.throw('core.pr.Checkout -- Error: GitHub reported no usable head branch for #' .. number .. '.')
+      return agitate_error.throw('core.pr.Checkout -- Error: ' .. refusal)
     end
 
     util.git_async({ 'rev-parse', '--verify', '--quiet', 'refs/heads/' .. branch }, {
@@ -833,10 +880,27 @@ function M._checkout(resolved, number, directory)
       -- A refusal rather than a force. `fetch` into an existing branch can
       -- discard commits that exist nowhere else, and the user can rename or
       -- delete the branch themselves if that is what they meant.
+      --
+      -- Which refusal depends on where the user is standing: git will not
+      -- rename or delete the branch that is checked out, so telling them to do
+      -- that leaves them with nothing to try. Standing on it is not a failure
+      -- at all, so it reports rather than throws.
       if exists then
-        return agitate_error.throw(
-          'core.pr.Checkout -- Error: `' .. branch .. '` already exists here. Rename or delete it first, then check #' .. number .. ' out again.'
-        )
+        return util.current_branch(function(current)
+          if current == branch then
+            return vim.notify('#' .. number .. ' is already checked out as `' .. branch .. '`.', vim.log.levels.INFO)
+          end
+
+          agitate_error.throw(
+            'core.pr.Checkout -- Error: `'
+              .. branch
+              .. '` already exists here. Switch to it with `git checkout '
+              .. branch
+              .. '`, or rename or delete it and check #'
+              .. number
+              .. ' out again.'
+          )
+        end, directory)
       end
 
       -- `pull/N/head` works whether or not the head is a fork, which is why

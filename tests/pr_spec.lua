@@ -270,6 +270,20 @@ describe('core.pr state', function()
     assert.are.same({ event = 'REQUEST_CHANGES', body = 'Needs work', commit_id = 'abc1234def5678' }, captured.body)
   end)
 
+  -- A `vim.ui.select` frontend is free to hand back whatever it likes, and a
+  -- label that is not one of ours has no GitHub verdict behind it. Opening the
+  -- editor anyway submitted a review with no event in it.
+  it('refuses a verdict it did not offer', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice('Looks fine to me')
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal(0, #requests)
+    assert.is_truthy(notified:find('not a review verdict', 1, true))
+  end)
+
   -- Most `vim.ui.select` frontends put the cursor on the first item, so the
   -- first verdict is one keystroke away. Submitting an empty approval now
   -- works, which means the first item must not be the one that approves.
@@ -467,6 +481,17 @@ describe('core.pr diff', function()
     assert.is_truthy(notified:find('github.com/acme/agitate/pull/7', 1, true))
   end)
 
+  -- A pull request can genuinely change nothing, and a blank read only buffer
+  -- is indistinguishable from the command having failed quietly.
+  it('says a pull request changes nothing rather than opening a blank buffer', function()
+    answer = { true, '' }
+
+    core.Diff({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('changes nothing', 1, true))
+    assert.is_nil(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):find('acme/agitate/7', 1, true))
+  end)
+
   it('refuses without a pull request number', function()
     core.Diff({ '-u', 'acme', '-r', 'agitate' })
 
@@ -598,11 +623,78 @@ describe('core.pr checkout', function()
     assert.is_truthy(notified:find('origin', 1, true))
   end)
 
-  it('refuses a head whose name would be read as an option', function()
+  -- GitHub treats an owner and a repository as case insensitive, so `-u Acme`
+  -- in a clone of `acme/agitate` names the same repository and must not be
+  -- refused, nor read as a fork and given a qualified branch name.
+  it('reads a differently cased owner as the same repository', function()
+    pull = { number = 7, head = { ref = 'feature', repo = { full_name = 'Acme/Agitate' } } }
+
+    core.Checkout({ '-n', '7', '-u', 'Acme', '-r', 'Agitate' })
+
+    assert.are.same({ 'fetch', 'origin', 'refs/pull/7/head:refs/heads/feature' }, ran('fetch'))
+    assert.is_nil(notified:find('origin', 1, true))
+  end)
+
+  -- Two different problems answered with one sentence, and only this one is
+  -- something the user can act on at all.
+  it('refuses a head whose name would be read as an option, and says which it is', function()
     pull = { number = 7, head = { ref = '-rf', repo = { full_name = 'acme/agitate' } } }
 
     core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
 
+    assert.is_nil(ran('fetch'))
+    assert.is_truthy(notified:find('begins with', 1, true))
+  end)
+
+  it('says GitHub reported no head branch when there is none', function()
+    pull = { number = 7, head = { repo = { full_name = 'acme/agitate' } } }
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_nil(ran('fetch'))
+    assert.is_truthy(notified:find('no head branch', 1, true))
+    assert.is_nil(notified:find('begins with', 1, true))
+  end)
+
+  -- git refuses to rename or delete the branch the user is standing on, so
+  -- telling them to do that leaves them with nothing to try. Nothing failed
+  -- here either: they already have what they asked for.
+  it('reports a pull request that is already checked out rather than refusing', function()
+    util.git_async = function(argv, _, callback)
+      runs[#runs + 1] = argv
+
+      if argv[1] == 'symbolic-ref' then
+        return callback({ 'feature' }, true, false)
+      end
+
+      callback({ 'refs/heads/feature' }, argv[1] == 'rev-parse', false)
+
+      return 1
+    end
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('already checked out', 1, true))
+    assert.is_nil(notified:find('Rename or delete', 1, true))
+    assert.is_nil(ran('fetch'))
+  end)
+
+  it('names the branch to switch to when it exists but is not checked out', function()
+    util.git_async = function(argv, _, callback)
+      runs[#runs + 1] = argv
+
+      if argv[1] == 'symbolic-ref' then
+        return callback({ 'main' }, true, false)
+      end
+
+      callback({ 'refs/heads/feature' }, argv[1] == 'rev-parse', false)
+
+      return 1
+    end
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('git checkout feature', 1, true))
     assert.is_nil(ran('fetch'))
   end)
 

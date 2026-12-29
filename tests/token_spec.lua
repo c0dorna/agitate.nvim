@@ -17,7 +17,12 @@ describe('service.token', function()
       return result ~= nil
     end)
 
-    return unpack(result or {})
+    -- Said out loud rather than returned as nothing. A resolution that never
+    -- answers would otherwise surface as a comparison against nil somewhere
+    -- further down, which says nothing about what actually went wrong.
+    assert.is_truthy(result, 'the callback never fired within 2000ms')
+
+    return unpack(result)
   end
 
   describe('_argv', function()

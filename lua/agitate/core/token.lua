@@ -1,12 +1,5 @@
 local M = {}
 
----How each source is named in the report.
-local SOURCES = {
-  config = 'the configured `github_access_token`',
-  command = '`github_access_token_cmd`',
-  gh = '`gh auth token`',
-}
-
 ---Drops the cached credential and resolves it again.
 ---
 ---Useful after rotating a token or unlocking a password manager, neither of
@@ -24,7 +17,7 @@ function M.Reload()
       return vim.notify('No GitHub access token resolved.', vim.log.levels.WARN)
     end
 
-    vim.notify('GitHub access token resolved from ' .. (SOURCES[source] or source) .. '.', vim.log.levels.INFO)
+    vim.notify('GitHub access token resolved from ' .. (token.SOURCES[source] or source) .. '.', vim.log.levels.INFO)
   end)
 end
 

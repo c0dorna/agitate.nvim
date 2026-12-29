@@ -277,6 +277,11 @@ function M.Funding(optional_parameters)
 
   local username = parameters['-u'] or options.github_username
 
+  -- Resolved before the login can be asked for. The file belongs to the
+  -- repository the user was in when they ran the command, and a `:cd` during
+  -- the round trip would otherwise write it into whatever they moved to.
+  local target = cwd_path('.github/FUNDING.yml')
+
   if not username then
     -- The account being funded is a GitHub identity, so `gh` can name it.
     return require('agitate.service.token').username(function(login)
@@ -284,17 +289,24 @@ function M.Funding(optional_parameters)
         return agitate_error.throw('core.file.Funding -- Error: no username to fund. Pass `-u` or set `github_username`.')
       end
 
-      M.Funding({ '-u', login })
+      M._funding(login, target)
     end)
   end
 
+  M._funding(username, target)
+end
+
+---Writes the funding file once the account and the path are settled.
+---@param username string
+---@param target string Absolute path of the file to write
+function M._funding(username, target)
   -- The name goes into a YAML flow sequence, where a `]` or a `,` would
   -- produce a file that looks written but does not parse.
   if not M.is_valid_username(username) then
     return agitate_error.throw('core.file.Funding -- Error: `' .. username .. '` is not a valid GitHub account name.')
   end
 
-  write_file('core.file.Funding', cwd_path('.github/FUNDING.yml'), M.funding_content(username), 'a funding file')
+  write_file('core.file.Funding', target, M.funding_content(username), 'a funding file')
 end
 
 return M

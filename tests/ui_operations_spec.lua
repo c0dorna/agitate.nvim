@@ -65,7 +65,12 @@ describe('ui.operations', function()
     local record = running(0)
     record.progress = 0.58
 
-    assert.is_truthy(ui.render({ record }, 0, 1)[2]:find('58%%'))
+    local row = ui.render({ record }, 0, 1)[2]
+
+    -- The timer follows the percentage and nothing else does. Asserting the
+    -- percentage alone would pass against a renderer that appended anything
+    -- at all after it, which is what hid the missing phase in the first place.
+    assert.is_truthy(row:match('58%%%s+%d+:%d%d$'))
   end)
 
   it('draws no bar at all on a finished row', function()

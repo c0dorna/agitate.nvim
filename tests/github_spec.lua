@@ -201,6 +201,19 @@ describe('service.github', function()
     end)
   end)
 
+  -- The transport resolves the credential now. A caller that still passed one
+  -- would be deciding for the whole session which token every request uses.
+  describe('credentials', function()
+    it('sends no token of its own', function()
+      respond_with(true, { status = 200, body = { login = 'acme' }, raw = '{}' })
+
+      github.get('user', 'read your account', function() end)
+
+      assert.is_nil(captured_request.token)
+      assert.is_nil(captured_request.anonymous)
+    end)
+  end)
+
   describe('is_public', function()
     ---@return boolean known, boolean public
     local function ask()

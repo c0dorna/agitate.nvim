@@ -3,13 +3,6 @@ local M = {}
 ---The oldest Neovim Agitate runs on, because `vim.system` arrived in it.
 local MINIMUM = { major = 0, minor = 10 }
 
----How each credential source is named in the report.
-local SOURCES = {
-  config = 'the configured `github_access_token`',
-  command = '`github_access_token_cmd`',
-  gh = '`gh auth token`',
-}
-
 ---The notification level each health level corresponds to.
 local LEVELS = {
   ok = vim.log.levels.INFO,
@@ -101,7 +94,7 @@ function M.check()
       return report('warn', 'No GitHub access token resolved. Set `github_access_token` or `github_access_token_cmd`, or log in with `gh`.')
     end
 
-    report('ok', 'GitHub access token resolved from ' .. (SOURCES[source] or source))
+    report('ok', 'GitHub access token resolved from ' .. (require('agitate.service.token').SOURCES[source] or source))
 
     -- Only asked once a token exists. `X-OAuth-Scopes` comes back on this
     -- endpoint and nowhere else, and an unauthenticated call would report the
@@ -144,10 +137,26 @@ function M.check()
     report('info', 'GitHub username: pending. The answer arrives as a notification.')
   end
 
-  require('agitate.util').origin_repository(function(owner, repository)
+  if answered.token and not answered.scopes then
+    report('info', 'Token scopes and login: pending. The account lookup is running, and its answers arrive as notifications.')
+  end
+
+  require('agitate.util').origin_repository(function(owner, repository, unreadable_remote)
     answered.origin = true
 
     if not owner or not repository then
+      -- Two different situations, one piece of advice. Naming the remote tells
+      -- a user in a GitLab checkout that it was read and not understood, rather
+      -- than leaving them wondering whether Agitate saw it at all.
+      if unreadable_remote then
+        return report(
+          'warn',
+          '`origin` here is '
+            .. unreadable_remote
+            .. ', which is not a GitHub remote. Commands that default to the current repository need `-u` and `-r` instead.'
+        )
+      end
+
       return report('warn', 'No GitHub `origin` here. Commands that default to the current repository need `-u` and `-r` instead.')
     end
 

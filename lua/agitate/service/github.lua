@@ -550,6 +550,10 @@ end
 ---Deliberately not through `M.call`: the response is not JSON, so `body` is
 ---nil and `raw` carries the diff, which `call` reports as a failure. The same
 ---direct route `is_organization` takes, for the same kind of reason.
+---
+---The transport normalises line endings, so the diff of a file with CRLF
+---endings arrives without its carriage returns. Harmless for reading it, which
+---is all this is for, but what comes back is not a patch to apply.
 ---@param owner string
 ---@param repository string
 ---@param number number

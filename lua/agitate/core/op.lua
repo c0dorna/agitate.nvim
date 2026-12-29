@@ -124,12 +124,30 @@ end
 
 ---Opens what an operation has written.
 ---@param record table
-local function show_output(record)
+---@param view_buffer number The list to come back to
+local function show_output(record, view_buffer)
   if #record.output == 0 then
     return vim.notify(record.kind == 'http' and 'Nothing yet. A request reports its body when it completes.' or 'Nothing written yet.', vim.log.levels.INFO)
   end
 
-  scratch.show(NAME .. '/' .. record.id .. '/output', 'text', record.output)
+  local output = scratch.show(NAME .. '/' .. record.id .. '/output', 'text', record.output)
+
+  -- `q` goes back to the list rather than to whatever Neovim would pick. The
+  -- view is an unlisted scratch buffer, which is never chosen as a
+  -- replacement, so closing the output would otherwise leave an empty window
+  -- in front of a list that is still there.
+  vim.keymap.set('n', 'q', function()
+    if vim.api.nvim_buf_is_valid(view_buffer) then
+      vim.api.nvim_win_set_buf(0, view_buffer)
+    end
+
+    -- Switching away has already wiped it, since an output view is wiped when
+    -- it leaves its window. This is for the case where there was no list left
+    -- to go back to.
+    if vim.api.nvim_buf_is_valid(output) then
+      vim.api.nvim_buf_delete(output, { force = true })
+    end
+  end, { buffer = output, nowait = true, silent = true })
 end
 
 ---Opens the thing an operation concerns.
@@ -188,12 +206,17 @@ end
 function M.List()
   view.highlights()
 
-  local buffer = scratch.show(NAME, 'agitate-operations', { 'Agitate operations' })
+  -- Kept, not wiped. `<CR>` on a row shows what that operation wrote, in this
+  -- window, and a wiped view would take the list, its clock and the cursor's
+  -- place in it along with it. `q` still closes it for good.
+  local buffer = scratch.show(NAME, 'agitate-operations', { 'Agitate operations' }, { keep = true })
 
   M._redraw(buffer)
 
   local keymaps = {
-    ['<CR>'] = show_output,
+    ['<CR>'] = function(record)
+      show_output(record, buffer)
+    end,
     ['x'] = function(record)
       operations.cancel(record.id)
       M._redraw(buffer)
