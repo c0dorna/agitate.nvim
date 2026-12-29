@@ -1,8 +1,10 @@
 name: Docs
 
-# The help file is generated from the README rather than written twice. Running
-# only on `main` keeps the generated file out of pull request diffs, where it
-# would conflict on every merge.
+# The help file is generated from the README rather than written twice. It is
+# committed only from `main`, which keeps the generated file out of pull request
+# diffs, where it would conflict on every merge. Pull requests that touch the
+# README still build it, so a change that panvimdoc cannot render is caught
+# before it lands rather than on `main`.
 on:
   push:
     branches:
@@ -10,13 +12,18 @@ on:
     paths:
       - README.md
       - .github/workflows/docs.yml
+  pull_request:
+    paths:
+      - README.md
+      - .github/workflows/docs.yml
   workflow_dispatch:
 
-# One run at a time. The job commits to `main`, and a second run racing it
-# pushes against a branch that has moved, which fails as a non-fast-forward.
+# One run at a time per branch. The job commits to `main`, and a second run
+# racing it pushes against a branch that has moved, which fails as a
+# non-fast-forward. A pull request's own runs supersede each other instead.
 concurrency:
-  group: docs
-  cancel-in-progress: false
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   vimdoc:
@@ -46,10 +53,13 @@ jobs:
           treesitter: true
 
       # Committed by hand rather than through an action, to keep the workflow's
-      # dependencies to the one that does the work. `doc/tags` is deliberately
-      # neither generated nor committed: plugin managers run `:helptags` on
-      # install, and a committed tags file conflicts on every merge.
+      # dependencies to the one that does the work, and only from `main`: a
+      # pull request has proved the README renders, which is all it was asked
+      # to do. `doc/tags` is deliberately neither generated nor committed:
+      # plugin managers run `:helptags` on install, and a committed tags file
+      # conflicts on every merge.
       - name: Commit the generated help file
+        if: github.event_name != 'pull_request'
         run: |
           # Staged first, then compared against the index. `git diff` alone
           # ignores a path git does not track yet, so on the run that generates
