@@ -357,9 +357,9 @@ require('agitate').setup({
 
 ```
 
-## 📝 todo!()
+## Roadmap
 
-Features planned for implementation
+Still `todo!()`. Features planned for implementation
 
 - [x] Branch functions:
 
