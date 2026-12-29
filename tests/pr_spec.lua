@@ -467,6 +467,17 @@ describe('core.pr diff', function()
     assert.is_truthy(notified:find('github.com/acme/agitate/pull/7', 1, true))
   end)
 
+  -- A pull request can genuinely change nothing, and a blank read only buffer
+  -- is indistinguishable from the command having failed quietly.
+  it('says a pull request changes nothing rather than opening a blank buffer', function()
+    answer = { true, '' }
+
+    core.Diff({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('changes nothing', 1, true))
+    assert.is_nil(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):find('acme/agitate/7', 1, true))
+  end)
+
   it('refuses without a pull request number', function()
     core.Diff({ '-u', 'acme', '-r', 'agitate' })
 

@@ -752,6 +752,13 @@ function M.Diff(optional_parameters)
         return agitate_error.throw(result)
       end
 
+      -- A pull request that changes nothing answers 200 with an empty body,
+      -- which splits to one blank line. Opening a read only buffer with that
+      -- in it looks exactly like a command that failed without saying so.
+      if vim.trim(result) == '' then
+        return vim.notify('#' .. number .. ' changes nothing.', vim.log.levels.INFO)
+      end
+
       scratch.show(
         'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/' .. number .. '.diff',
         'diff',
