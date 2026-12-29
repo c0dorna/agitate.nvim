@@ -28,6 +28,10 @@ describe('core.repo clone', function()
     runs, options_of, notified, cancelled, deleted, existing = {}, {}, '', false, {}, {}
     lookups, quiet_asks, full_asks, cached_token, visibility, invalidations = {}, 0, 0, nil, { known = true, public = false }, 0
 
+    -- The working directory exists, which is what stops the walk looking for
+    -- the directories a clone has to create.
+    existing['/tmp/work'] = true
+
     token.cached = function()
       return cached_token
     end
@@ -493,6 +497,32 @@ describe('core.repo clone', function()
       end
 
       assert.is_true(found)
+    end)
+
+    -- git creates every directory on the way to the destination, so a cancel
+    -- that leaves anything behind leaves the whole chain of them, not the one
+    -- the clone was named after.
+    it('removes the directories the clone had to create, not only the last', function()
+      cancelled = true
+
+      -- git made the whole chain and, asked to stop, removed the clone it had
+      -- created at the end of it. The directories leading there are what is
+      -- left, and nothing but this command put them there.
+      util.git_async = function(argv, opts, callback)
+        runs[#runs + 1] = argv
+        options_of[argv[1]] = opts
+
+        existing['/tmp/work/nested'] = true
+        existing['/tmp/work/nested/deeper'] = true
+
+        callback({}, false, true)
+
+        return 1
+      end
+
+      core.Clone({ 'octocat/agitate', 'nested/deeper/agitate' })
+
+      assert.are.same({ { path = '/tmp/work/nested', flags = 'rf' } }, deleted)
     end)
 
     -- The ordinary case: `SIGTERM` first, and git removes the directory it

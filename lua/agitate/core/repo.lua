@@ -396,6 +396,33 @@ function M._clone_destination(value, repository)
   return (target:gsub('(.)/+$', '%1'))
 end
 
+---The topmost directory a clone will have to create to reach its destination.
+---
+---git creates every directory on the way, so a clone into `a/b/repo` where `a`
+---does not exist creates three. A cancel that leaves anything behind leaves
+---all of them, and removing only the last one leaves empty directories the
+---user never asked for. Walking up stops at the first one that already exists,
+---which is the user's and is never touched.
+---@param destination string Absolute path
+---@return string
+function M._clone_root(destination)
+  local path = destination
+  local parent = path:match('^(.+)/[^/]+$')
+
+  while parent and vim.fn.isdirectory(parent) == 0 do
+    path, parent = parent, parent:match('^(.+)/[^/]+$')
+  end
+
+  -- Belt and braces. Reaching the top of the tree means nothing on the way
+  -- existed, which cannot happen for a real destination under a real working
+  -- directory, and removing a directory at that level would be catastrophic.
+  if not parent then
+    return destination
+  end
+
+  return path
+end
+
 ---Clones a GitHub repository.
 ---@param optional_parameters? string[] Parameters can be passed in order or explicitly
 ---with their corresponding flags:
@@ -478,6 +505,10 @@ function M.Clone(optional_parameters)
   local url = util.build_github_remote_url(owner, repository, protocol)
   local service_token = require('agitate.service.token')
 
+  -- Read before the clone runs, while the answer is still "what was here
+  -- before Agitate touched anything".
+  local created_root = M._clone_root(destination)
+
   local function clone(token)
     local record = operations.get(id)
 
@@ -488,7 +519,7 @@ function M.Clone(optional_parameters)
       return vim.notify('Clone cancelled.', vim.log.levels.INFO)
     end
 
-    M._clone(url, destination, token, id)
+    M._clone(url, destination, token, id, created_root)
   end
 
   -- ssh authenticates with the user's keys, so there is nothing to ask about
@@ -535,7 +566,8 @@ end
 ---@param destination string
 ---@param token string|nil
 ---@param id number|nil The record registered before the resolution
-function M._clone(url, destination, token, id)
+---@param created_root string|nil The topmost directory the clone had to create
+function M._clone(url, destination, token, id, created_root)
   local env = {
     -- Not optional. Cloning a private repository over https makes git ask for
     -- credentials, and under `vim.system` there is no terminal to ask on, so
@@ -581,7 +613,7 @@ function M._clone(url, destination, token, id)
     end
 
     if cancelled then
-      return M._clean_clone(destination)
+      return M._clean_clone(created_root or destination)
     end
 
     local reported = table.concat(output, '\n')
@@ -629,7 +661,7 @@ end
 ---removes the partial clone it created before it exits, so only a clone that
 ---had to be killed outright leaves a directory behind. Reporting that as a
 ---removal that failed told the user to clean up something already gone.
----@param destination string
+---@param destination string What to remove: the clone, or the topmost directory created to hold it
 function M._clean_clone(destination)
   if vim.fn.isdirectory(destination) == 0 then
     return vim.notify('Cancelled. Nothing was left behind at ' .. destination .. '.', vim.log.levels.INFO)
