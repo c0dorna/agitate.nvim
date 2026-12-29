@@ -12,6 +12,12 @@ on:
       - .github/workflows/docs.yml
   workflow_dispatch:
 
+# One run at a time. The job commits to `main`, and a second run racing it
+# pushes against a branch that has moved, which fails as a non-fast-forward.
+concurrency:
+  group: docs
+  cancel-in-progress: false
+
 jobs:
   vimdoc:
     name: panvimdoc
@@ -45,13 +51,19 @@ jobs:
       # install, and a committed tags file conflicts on every merge.
       - name: Commit the generated help file
         run: |
-          if git diff --quiet -- doc/agitate.txt; then
+          # Staged first, then compared against the index. `git diff` alone
+          # ignores a path git does not track yet, so on the run that generates
+          # the help file for the first time it reports no change and the file
+          # is never committed, leaving the next run the same work and the same
+          # answer.
+          git add -- doc/agitate.txt
+
+          if git diff --cached --quiet -- doc/agitate.txt; then
             echo "doc/agitate.txt is already up to date."
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doc/agitate.txt
           git commit -m "docs(vimdoc): regenerate the help file from the README"
           git push
