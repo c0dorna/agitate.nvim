@@ -273,6 +273,92 @@ describe('service.token', function()
       assert.are.equal('gh', source)
     end)
 
+    -- A clone asks what the session already knows before it asks anything
+    -- else, because a cached answer costs nothing and a command can prompt.
+    it('reports a cached token without running anything', function()
+      assert.is_nil(token.cached())
+
+      settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal('ghp_fromcommand', token.cached())
+      assert.are.equal(1, #spawned)
+
+      token.invalidate()
+
+      assert.is_nil(token.cached())
+    end)
+
+    -- The configured command is the only source that can stop and ask the user
+    -- for something, so a caller that must not prompt skips it and no other.
+    it('skips the configured command when asked to stay quiet', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      vim.system = function(argv, _, callback)
+        spawned[#spawned + 1] = argv
+        callback({ code = 0, stdout = 'ghp_fromgh\n', stderr = '' })
+        return { kill = function() end }
+      end
+
+      local value, source = settled(function(done)
+        token.resolve(done, { quiet = true })
+      end)
+
+      assert.are.equal('ghp_fromgh', value)
+      assert.are.equal('gh', source)
+      assert.are.same({ { 'gh', 'auth', 'token' } }, spawned)
+    end)
+
+    -- Caching it would make `gh` the session's token for every later caller,
+    -- including the ones that would have run the configured command and got a
+    -- different account's credential.
+    it('does not cache a token the quiet path read from gh', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      settled(function(done)
+        token.resolve(done, { quiet = true })
+      end)
+
+      assert.is_nil(token.cached())
+
+      local value, source = settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal('ghp_fromcommand', value)
+      assert.are.equal('command', source)
+    end)
+
+    it('caches an explicit token the quiet path read from the config', function()
+      config.options.github_access_token = 'ghp_fromconfig'
+
+      local value, source = settled(function(done)
+        token.resolve(done, { quiet = true })
+      end)
+
+      assert.are.equal('ghp_fromconfig', value)
+      assert.are.equal('config', source)
+      assert.are.equal('ghp_fromconfig', token.cached())
+    end)
+
+    it('leaves the cache alone when the quiet path finds nothing', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      vim.system = function(argv, _, callback)
+        spawned[#spawned + 1] = argv
+        callback({ code = 1, stdout = '', stderr = 'not logged in' })
+        return { kill = function() end }
+      end
+
+      local value = settled(function(done)
+        token.resolve(done, { quiet = true })
+      end)
+
+      assert.is_nil(value)
+      assert.is_nil(token.cached())
+    end)
+
     -- `:AgitateTokenReload` run while the first resolution is still prompting
     -- must not re-cache the value that drop was meant to throw away.
     it('starts fresh work for a caller that arrives after an invalidate mid flight', function()

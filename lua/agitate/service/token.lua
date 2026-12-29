@@ -133,6 +133,40 @@ local function enqueue(state, callback)
   return #state.waiters == 1
 end
 
+---Resolves what can be had without stopping to ask anyone.
+---
+---`github_access_token_cmd` is the only source that can prompt, for a master
+---password or a hardware key, so the quiet path skips it and asks `gh`, which
+---either has a token or does not.
+---
+---Outside the session queue, and nothing it reads from `gh` is cached: the
+---full order prefers the configured command, and writing `gh`'s answer into
+---the cache would hide that command from every caller for the rest of the
+---session. An explicit `github_access_token` is cached, because it is the top
+---of the order whichever path asked for it.
+---@param callback fun(value: string|nil, source: string|nil)
+local function quiet(callback)
+  local configured = trimmed(require('agitate.config').options.github_access_token)
+
+  if configured then
+    answer(token_state, token_state.generation, configured, 'config')
+
+    return callback(configured, 'config')
+  end
+
+  if vim.fn.executable('gh') ~= 1 then
+    return callback(nil, nil)
+  end
+
+  run({ 'gh', 'auth', 'token' }, function(value)
+    -- Scheduled here, because the queue's own scheduling only covers callers
+    -- that joined it and a finished process arrives in a fast event context.
+    vim.schedule(function()
+      callback(value, value and 'gh' or nil)
+    end)
+  end)
+end
+
 ---Turns a configured command into an argument vector.
 ---
 ---A table is the exact vector, which involves no shell and so has no quoting
@@ -155,7 +189,12 @@ end
 ---A resolution already cached answers in place; the first one answers on the
 ---main loop, once the command or `gh` has finished.
 ---@param callback fun(value: string|nil, source: string|nil) Receives `nil, nil` when nothing resolved
-function M.resolve(callback)
+---@param opts table|nil `{ quiet = boolean }`. Quiet skips the configured command, which is the only source that can prompt
+function M.resolve(callback, opts)
+  if opts ~= nil and opts.quiet and not token_state.resolved then
+    return quiet(callback)
+  end
+
   if not enqueue(token_state, callback) then
     return
   end
@@ -220,6 +259,15 @@ function M.username(callback)
   run({ 'gh', 'api', 'user', '--jq', '.login' }, function(value)
     answer(username_state, generation, value, value and 'gh' or nil)
   end)
+end
+
+---The token the session already resolved, if it has one.
+---
+---Never spawns and never queues. A caller that would rather do without a
+---credential than pay for one asks this first.
+---@return string|nil
+function M.cached()
+  return token_state.resolved and token_state.value or nil
 end
 
 ---Drops a state's cached resolution and sets the one in flight aside.
