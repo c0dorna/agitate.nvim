@@ -598,6 +598,18 @@ describe('core.pr checkout', function()
     assert.is_truthy(notified:find('origin', 1, true))
   end)
 
+  -- GitHub treats an owner and a repository as case insensitive, so `-u Acme`
+  -- in a clone of `acme/agitate` names the same repository and must not be
+  -- refused, nor read as a fork and given a qualified branch name.
+  it('reads a differently cased owner as the same repository', function()
+    pull = { number = 7, head = { ref = 'feature', repo = { full_name = 'Acme/Agitate' } } }
+
+    core.Checkout({ '-n', '7', '-u', 'Acme', '-r', 'Agitate' })
+
+    assert.are.same({ 'fetch', 'origin', 'refs/pull/7/head:refs/heads/feature' }, ran('fetch'))
+    assert.is_nil(notified:find('origin', 1, true))
+  end)
+
   it('refuses a head whose name would be read as an option', function()
     pull = { number = 7, head = { ref = '-rf', repo = { full_name = 'acme/agitate' } } }
 

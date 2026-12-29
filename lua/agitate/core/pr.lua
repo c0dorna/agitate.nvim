@@ -22,6 +22,26 @@ end
 local util = util_or_err
 local github = github_or_err
 
+---Reports whether two owner and repository pairs name the same repository.
+---
+---Compared without case. GitHub treats both halves as case insensitive, so
+---`Acme/Agitate` and `acme/agitate` are one repository: refusing `-u Acme` in
+---a clone of `acme/agitate`, or reading a pull request from the repository
+---itself as one from a fork, is this plugin inventing a distinction GitHub
+---does not make.
+---@param owner_a string|nil
+---@param repository_a string|nil
+---@param owner_b string|nil
+---@param repository_b string|nil
+---@return boolean
+local function same_repository(owner_a, repository_a, owner_b, repository_b)
+  if not owner_a or not repository_a or not owner_b or not repository_b then
+    return false
+  end
+
+  return owner_a:lower() == owner_b:lower() and repository_a:lower() == repository_b:lower()
+end
+
 local editor = require('agitate.ui.buffer')
 local list = require('agitate.ui.list')
 local document = require('agitate.ui.document')
@@ -759,7 +779,13 @@ function M._checkout_branch(number, head, owner, repository)
   end
 
   local full_name = ((head or {}).repo or {}).full_name
-  local branch = full_name == owner .. '/' .. repository and ref or ('pr-' .. number .. '-' .. ref)
+  local head_owner, head_repository
+
+  if type(full_name) == 'string' then
+    head_owner, head_repository = full_name:match('^([^/]+)/([^/]+)$')
+  end
+
+  local branch = same_repository(head_owner, head_repository, owner, repository) and ref or ('pr-' .. number .. '-' .. ref)
 
   -- A name beginning with `-` would be read as an option by every git command
   -- it is handed to. git refuses to create such a branch, so this only guards
@@ -793,7 +819,7 @@ function M.Checkout(optional_parameters)
     -- pull request read from anywhere else would otherwise fetch whatever
     -- carries that number here, which is a different pull request.
     util.origin_repository(function(origin_owner, origin_repository)
-      if origin_owner ~= resolved.owner or origin_repository ~= resolved.repository then
+      if not same_repository(origin_owner, origin_repository, resolved.owner, resolved.repository) then
         return agitate_error.throw(
           'core.pr.Checkout -- Error: `origin` here is '
             .. (origin_owner and origin_owner .. '/' .. origin_repository or 'not a GitHub remote')
