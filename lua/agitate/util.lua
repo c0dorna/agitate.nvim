@@ -113,14 +113,19 @@ end
 ---
 ---Does not register an operation. It runs on nearly every command and finishes
 ---in milliseconds, so a row for it would bury the work worth watching.
----@param callback fun(owner: string|nil, repository: string|nil)
+---@param callback fun(owner: string|nil, repository: string|nil, unreadable_remote: string|nil)
 function M.origin_repository(callback)
   M.git_async({ 'remote', 'get-url', 'origin' }, { register = false }, function(output, ok)
     if not ok then
       return callback(nil, nil)
     end
 
-    callback(M.parse_github_remote(output[1]))
+    local owner, repository = M.parse_github_remote(output[1])
+
+    -- The remote rides along when it could not be read as a GitHub one, so a
+    -- caller can tell "there is no origin here" from "origin points somewhere
+    -- this plugin cannot talk to", which are different things to be told.
+    callback(owner, repository, owner == nil and output[1] or nil)
   end)
 end
 

@@ -432,6 +432,65 @@ describe('util', function()
   end)
 end)
 
+describe('util.origin_repository', function()
+  local util = require('agitate.util')
+  local original_async
+
+  before_each(function()
+    original_async = util.git_async
+  end)
+
+  after_each(function()
+    util.git_async = original_async
+  end)
+
+  -- A caller that has to explain the answer needs to know which of the two
+  -- cases it got: no remote at all, or one pointing somewhere else.
+  it('hands back a remote it could not read as a GitHub one', function()
+    util.git_async = function(_, _, callback)
+      callback({ 'git@gitlab.com:acme/agitate.git' }, true, false)
+    end
+
+    local owner, repository, remote
+    util.origin_repository(function(value_owner, value_repository, value_remote)
+      owner, repository, remote = value_owner, value_repository, value_remote
+    end)
+
+    assert.is_nil(owner)
+    assert.is_nil(repository)
+    assert.are.equal('git@gitlab.com:acme/agitate.git', remote)
+  end)
+
+  it('hands back nothing at all when there is no origin', function()
+    util.git_async = function(_, _, callback)
+      callback({ 'fatal: No such remote' }, false, false)
+    end
+
+    local owner, remote
+    util.origin_repository(function(value_owner, _, value_remote)
+      owner, remote = value_owner, value_remote
+    end)
+
+    assert.is_nil(owner)
+    assert.is_nil(remote)
+  end)
+
+  it('reports no remote for a GitHub origin it read', function()
+    util.git_async = function(_, _, callback)
+      callback({ 'https://github.com/acme/agitate.git' }, true, false)
+    end
+
+    local owner, repository, remote
+    util.origin_repository(function(value_owner, value_repository, value_remote)
+      owner, repository, remote = value_owner, value_repository, value_remote
+    end)
+
+    assert.are.equal('acme', owner)
+    assert.are.equal('agitate', repository)
+    assert.is_nil(remote)
+  end)
+end)
+
 describe('util.git_async', function()
   local util = require('agitate.util')
   local operations = require('agitate.operations')
