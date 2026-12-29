@@ -439,29 +439,70 @@ function M.Clone(optional_parameters)
     return agitate_error.throw('core.repo.Clone -- Error: `repo.init.remote_protocol` expects `https` or `ssh`, got `' .. tostring(protocol) .. '`')
   end
 
-  -- Registered before the credential is resolved, the way the transport does
-  -- it: a token command can sit for seconds on a locked password manager, and
-  -- for that whole window the clone is something the user can see and stop.
+  -- Registered before anything is looked up or resolved, the way the transport
+  -- does it: finding a credential can sit for seconds on a locked password
+  -- manager, and for that whole window the clone is something the user can see
+  -- and stop.
   --
   -- Labelled with the repository rather than the URL. A row carries a progress
   -- bar, a percentage, a timer and the phase beside it, and the URL pushed
   -- that past the width of an ordinary split.
+  --
+  -- The command it was started by is kept, so `r` in the registry can run it
+  -- again. The destination is the one that was resolved, not the one that was
+  -- typed, so a retry lands where the first attempt did.
   local id = operations.start({
     kind = 'git',
     label = 'clone ' .. owner .. '/' .. repository,
     target = destination,
+    retryable = true,
+    inputs = { command = 'AgitateRepoClone', args = { '-r', owner .. '/' .. repository, '-d', destination } },
   })
 
-  require('agitate.service.token').resolve(function(token)
+  local url = util.build_github_remote_url(owner, repository, protocol)
+  local service_token = require('agitate.service.token')
+
+  local function clone(token)
     local record = operations.get(id)
 
-    -- Cancelled while the token resolved. Nothing has been written yet, so
-    -- there is nothing to clean up and nothing to report but the cancel.
+    -- Cancelled while the credential was being found. Nothing has been written
+    -- yet, so there is nothing to clean up and nothing to report but the
+    -- cancel.
     if record ~= nil and (record.state == 'cancelling' or record.state == 'cancelled') then
       return vim.notify('Clone cancelled.', vim.log.levels.INFO)
     end
 
-    M._clone(util.build_github_remote_url(owner, repository, protocol), destination, token, id)
+    M._clone(url, destination, token, id)
+  end
+
+  -- ssh authenticates with the user's keys, so there is nothing to ask about
+  -- and nothing a token would be used for.
+  if url:sub(1, 8) ~= 'https://' then
+    return clone(nil)
+  end
+
+  -- A token the session already resolved costs nothing to use, and a private
+  -- repository would need it anyway.
+  local cached = service_token.cached()
+
+  if cached then
+    return clone(cached)
+  end
+
+  -- Nothing in hand, so the question is whether this needs a credential at
+  -- all. Asked anonymously, because prompting a password manager for a clone
+  -- that does not need one is the habit-forming noise the session cache exists
+  -- to avoid.
+  github.is_public(owner, repository, function(known, public)
+    if known and public then
+      return clone(nil)
+    end
+
+    -- Private, absent, or not known. Take a credential that can be had
+    -- without stopping to ask the user for anything; if there is none, the
+    -- clone runs unauthenticated and git says what it needs. The operation is
+    -- retryable, and a retry resolves in full.
+    service_token.resolve(clone, { quiet = true })
   end)
 end
 
@@ -519,7 +560,26 @@ function M._clone(url, destination, token, id)
       return M._clean_clone(destination)
     end
 
-    agitate_error.throw('core.repo.Clone -- Error: could not clone ' .. url .. '.\n' .. table.concat(output, '\n'))
+    local reported = table.concat(output, '\n')
+
+    -- git names an authentication failure in its own words, which differ by
+    -- version and by transport, so the test is deliberately loose. Worth
+    -- separating from a plain failure: this is the one the user can do
+    -- something about, and a private repository and an absent one look alike
+    -- from here.
+    local complaint = reported:lower()
+
+    if complaint:find('authentication failed') or complaint:find('could not read username') or complaint:find('repository not found') then
+      return agitate_error.throw(
+        'core.repo.Clone -- Error: '
+          .. url
+          .. ' needs a credential Agitate does not have, or does not exist.'
+          .. '\nLog in with `gh` or set `github_access_token_cmd`, then press `r` in `:AgitateOpList` to try again.\n'
+          .. reported
+      )
+    end
+
+    agitate_error.throw('core.repo.Clone -- Error: could not clone ' .. url .. '.\n' .. reported)
   end)
 end
 
