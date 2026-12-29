@@ -101,13 +101,16 @@ You can easily verify what the commands are and what they do by looking at the
 - `:AgitateRepoClone` - Clone a GitHub repository into the working directory.  
   Takes `-r` for `owner/repo`, or a bare name to clone one of your own, and `-d`
   for where to put it, in that order if you pass them positionally. The
-  destination defaults to the repository name under the working directory, and a
-  destination that already exists is refused rather than cloned into. The
-  protocol is the one `repo.init.remote_protocol` sets.  
+  destination defaults to the repository name under the working directory; a
+  path is taken as the path it is, `~` included, and one that already exists is
+  refused rather than cloned into. The protocol is the one
+  `repo.init.remote_protocol` sets.  
   The clone runs in the background with a progress bar in `:AgitateOpList`, and
-  cancelling it removes the half written clone, which shows up there as an
-  operation of its own. The working directory is not changed on completion: the
-  list opens the clone with `o`.
+  is there to cancel from the moment the command is given. Cancelling it usually
+  leaves nothing behind, since git removes its own partial clone; whatever does
+  survive is removed, and that removal shows up in the list as an operation of
+  its own. The working directory is not changed on completion: the list opens
+  the clone with `o`.
 - `:AgitateRepoVisibility` - Change a repository between public and private.  
   Takes `-v` for the visibility (`public` or `private`, required), `-u` for the
   owner and `-r` for the repository, in that order if you pass them
@@ -263,7 +266,9 @@ an `origin` Agitate understands.
 
 Resolving the token and the login is not instant, so on a cold cache those lines
 read as pending and their answers arrive as notifications. Both are cached for
-the session, so a second run reports everything in place.
+the session, so a second run reports them in place. The scopes and the `origin`
+line are a network call and a git call, so they answer on their own schedule
+every time.
 
 ## Usage
 
@@ -318,9 +323,11 @@ GitHub username. Neither has to be written in your configuration: if you have
 
 If you would rather keep the token in a password manager, set
 `github_access_token_cmd` to a command that prints it. A table is the exact
-argument vector, a string runs through `sh -c` so a pipeline works. The command
-runs once per session, and its output never reaches a buffer, a message or the
-operations list.
+argument vector, a string runs through `sh -c` so a pipeline works. The token is
+the first line of what the command prints, so an entry that carries metadata
+below it works as it stands. The command runs once per session, gets ten seconds
+to answer, and its output never reaches a buffer, a message or the operations
+list.
 
 Resolution order is `github_access_token`, then `github_access_token_cmd`, then
 `gh auth token`. The **Repo** commands only work with GitHub repositories for now.
