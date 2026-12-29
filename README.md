@@ -115,11 +115,11 @@ You can easily verify what the commands are and what they do by looking at the
   resolved at all, and over `https` a token already resolved this session is
   used as it stands; with none, Agitate asks GitHub whether the repository is
   public and clones it with no credential if it is. Only a repository that is
-  private, absent, or whose visibility could not be read takes a credential,
-  and then only one that can be had without stopping to ask you. If that is
-  nothing, the clone runs unauthenticated and says so when git refuses it: log
-  in and press `r` on the operation to try again, which resolves the token in
-  full.
+  private, absent, or whose visibility could not be read looks for a
+  credential, and it looks in order: the session's, then `gh`, and your
+  configured command last, since that is the one that can stop and ask you for
+  something. A clone git refuses for authentication says so and drops the
+  credential it used, so pressing `r` on the operation resolves a fresh one.
 - `:AgitateRepoVisibility` - Change a repository between public and private.  
   Takes `-v` for the visibility (`public` or `private`, required), `-u` for the
   owner and `-r` for the repository, in that order if you pass them

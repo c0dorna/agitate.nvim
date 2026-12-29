@@ -153,8 +153,10 @@ end
 ---The command, not the process. A clone that failed on authentication has to
 ---resolve a credential again, and a step that belonged to a chain has to bring
 ---its continuation with it, so re-running the stored argument vector would
----half-finish the work and report success. `vim.cmd` takes the arguments as a
----list, which quotes nothing: a destination with a space in it survives.
+---half-finish the work and report success. The arguments go to `vim.cmd` as a
+---list, which hands them to the command as they are rather than rebuilding a
+---command line, so a destination with a space in it needs no escaping and
+---must not be given any.
 ---
 ---The original record is left as it finished. The retry is a new operation
 ---with a new id, so the registry shows both attempts.
@@ -172,7 +174,14 @@ function M._retry(record)
   -- `x` on a keyboard is close enough that the user should see what started.
   vim.notify('Retrying `:' .. vim.trim(record.inputs.command .. ' ' .. table.concat(arguments, ' ')) .. '`.', vim.log.levels.INFO)
 
-  vim.cmd({ cmd = record.inputs.command, args = arguments })
+  -- Guarded, because the command is a name stored five minutes ago. Agitate's
+  -- own failures report themselves, but a command that is no longer registered
+  -- raises out of the keymap, which reads as the view being broken.
+  local started, failure = pcall(vim.cmd, { cmd = record.inputs.command, args = arguments })
+
+  if not started then
+    agitate_error.throw('core.op -- Error: could not re-run `:' .. record.inputs.command .. '`.\n' .. tostring(failure))
+  end
 end
 
 ---List what Agitate has in flight, and what it finished recently

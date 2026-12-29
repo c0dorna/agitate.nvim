@@ -498,11 +498,19 @@ function M.Clone(optional_parameters)
       return clone(nil)
     end
 
-    -- Private, absent, or not known. Take a credential that can be had
-    -- without stopping to ask the user for anything; if there is none, the
-    -- clone runs unauthenticated and git says what it needs. The operation is
-    -- retryable, and a retry resolves in full.
-    service_token.resolve(clone, { quiet = true })
+    -- Private, absent, or not known, so a credential is needed after all.
+    -- Quietly first, because the cache and `gh` answer without stopping to ask
+    -- anyone. Only when neither has one does the configured command run, which
+    -- is the source that can prompt for a master password or a hardware key.
+    -- This is the point where asking is earned: the clone cannot go ahead
+    -- without a credential, and the user asked for the clone.
+    service_token.resolve(function(quiet_token)
+      if quiet_token then
+        return clone(quiet_token)
+      end
+
+      service_token.resolve(clone)
+    end, { quiet = true })
   end)
 end
 
@@ -568,8 +576,20 @@ function M._clone(url, destination, token, id)
     -- something about, and a private repository and an absent one look alike
     -- from here.
     local complaint = reported:lower()
+    local unauthenticated = complaint:find('authentication failed') ~= nil or complaint:find('could not read username') ~= nil
 
-    if complaint:find('authentication failed') or complaint:find('could not read username') or complaint:find('repository not found') then
+    -- The same signal the transport acts on for a 401: a credential that did
+    -- not open the repository is not the session's answer any more, so a
+    -- retry resolves a fresh one rather than offering the same dead token.
+    --
+    -- `repository not found` is deliberately not one of these. The credential
+    -- may be perfectly good and the repository genuinely absent, and dropping
+    -- it there would send the user back to their password manager for nothing.
+    if unauthenticated and token then
+      require('agitate.service.token').invalidate()
+    end
+
+    if unauthenticated or complaint:find('repository not found') then
       return agitate_error.throw(
         'core.repo.Clone -- Error: '
           .. url
