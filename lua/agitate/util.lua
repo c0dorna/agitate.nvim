@@ -147,7 +147,7 @@ end
 ---third says the user cancelled.
 ---
 ---@param argv string[] The git arguments, without `git` itself
----@param opts table|nil `{ directory, label, target, progress, register, env }`
+---@param opts table|nil `{ directory, label, target, progress, register, env, id }`
 ---@param callback fun(output: string[], ok: boolean, cancelled: boolean)
 ---@return number|nil id The registered operation, or nil when `register` is false
 function M.git_async(argv, opts, callback)
@@ -178,9 +178,12 @@ function M.git_async(argv, opts, callback)
     table.insert(command, 5, '--progress')
   end
 
-  local id = nil
+  -- A caller that had to register before it could start, because something
+  -- slow had to happen first, hands its record in rather than getting a second
+  -- one. The clone resolves a credential before it has a command to run.
+  local id = opts.id
 
-  if opts.register ~= false then
+  if id == nil and opts.register ~= false then
     id = operations.start({
       kind = 'git',
       label = opts.label or table.concat(argv, ' '),

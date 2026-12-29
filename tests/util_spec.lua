@@ -488,6 +488,29 @@ describe('util.git_async', function()
     assert.are.same({ 'git', '-C', '/tmp/here', 'push', '--progress', '-u', 'origin', '--', 'feature' }, command)
   end)
 
+  -- The whole private clone rests on this hop. Dropping it would leave the
+  -- suite green and every authenticated clone asking for a password that
+  -- cannot be typed.
+  it('hands the environment it was given to the process', function()
+    util.git_async({ 'clone', 'url' }, { env = { GIT_TERMINAL_PROMPT = '0', AGITATE_TOKEN = 'ghp_secret' } }, function() end)
+
+    assert.are.equal('0', system_opts.env.GIT_TERMINAL_PROMPT)
+    assert.are.equal('ghp_secret', system_opts.env.AGITATE_TOKEN)
+    assert.is_nil(table.concat(command, ' '):find('ghp_secret', 1, true))
+  end)
+
+  -- A caller that had to register before it had a command to run, as the
+  -- clone does while a password manager answers, hands its record in.
+  it('uses a record it was given rather than starting a second one', function()
+    local id = operations.start({ kind = 'git', label = 'clone acme/agitate' })
+
+    assert.are.equal(id, util.git_async({ 'clone', 'url' }, { id = id }, function() end))
+
+    on_exit({ code = 0, stdout = '' })
+
+    assert.are.equal('done', operations.get(id).state)
+  end)
+
   it('calls back exactly once with the output and the result', function()
     local calls, lines, ok = 0, nil, nil
 
