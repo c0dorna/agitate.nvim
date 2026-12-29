@@ -403,7 +403,7 @@ function M.List(optional_parameters)
         name = 'agitate://prs/' .. resolved.owner .. '/' .. resolved.repository,
         entries = pulls,
         help = {
-          '<CR> view   o open in browser   c comment   m merge   q quit',
+          '<CR> view   o open in browser   c comment   m merge   x close   q quit',
         },
         keymaps = {
           ['<CR>'] = function(entry)
@@ -421,6 +421,11 @@ function M.List(optional_parameters)
           end,
           ['m'] = function(entry)
             M._merge(resolved, entry.number, 'merge')
+          end,
+          -- Closing is reversible and `core.issue.List` has always offered it
+          -- on the same key, so the two lists read the same way.
+          ['x'] = function(entry)
+            M._close(resolved, entry.number)
           end,
         },
       })
@@ -672,6 +677,14 @@ function M.Review(optional_parameters)
       end
 
       local event = REVIEW_EVENTS[label]
+
+      -- A `vim.ui.select` frontend hands back whatever it likes, and a label
+      -- that is not one of these has no GitHub verdict behind it. Opening the
+      -- editor anyway submitted a review with no event and then failed while
+      -- formatting the confirmation, after the request had already gone.
+      if not event then
+        return agitate_error.throw('core.pr.Review -- Error: `' .. tostring(label) .. '` is not a review verdict.')
+      end
 
       editor.open({
         name = 'agitate://pr/' .. resolved.owner .. '/' .. resolved.repository .. '/' .. number .. '/review',

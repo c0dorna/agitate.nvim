@@ -270,6 +270,20 @@ describe('core.pr state', function()
     assert.are.same({ event = 'REQUEST_CHANGES', body = 'Needs work', commit_id = 'abc1234def5678' }, captured.body)
   end)
 
+  -- A `vim.ui.select` frontend is free to hand back whatever it likes, and a
+  -- label that is not one of ours has no GitHub verdict behind it. Opening the
+  -- editor anyway submitted a review with no event in it.
+  it('refuses a verdict it did not offer', function()
+    vim.ui.select = function(_, _, on_choice)
+      on_choice('Looks fine to me')
+    end
+
+    core.Review({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.are.equal(0, #requests)
+    assert.is_truthy(notified:find('not a review verdict', 1, true))
+  end)
+
   -- Most `vim.ui.select` frontends put the cursor on the first item, so the
   -- first verdict is one keystroke away. Submitting an empty approval now
   -- works, which means the first item must not be the one that approves.
