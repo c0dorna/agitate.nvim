@@ -2,6 +2,9 @@
 ---@field url string The full URL to request
 ---@field method? string The HTTP verb, defaults to `GET`
 ---@field token? string GitHub access token, sent as a Bearer credential.
+---@field anonymous? boolean Send no credential and resolve none, for a caller
+---testing what is visible without one. A refusal leaves the session cache
+---alone, since it says nothing about the token.
 ---Omit it and the transport resolves one, which is what every caller inside
 ---Agitate does. Pass one to take that over, for a request that must use a
 ---specific credential or none at all.

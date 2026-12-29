@@ -440,6 +440,27 @@ describe('service.http token resolution', function()
     assert.is_truthy(stdin:find('header = "Authorization: Bearer ghp_explicit"', 1, true))
   end)
 
+  -- A caller asking what anyone can see must not pay for a credential, and
+  -- the answer it gets says nothing about the session's token either way.
+  it('sends no credential at all for an anonymous request', function()
+    local resolved = false
+    token.resolve = function()
+      resolved = true
+    end
+
+    http.request({ url = 'https://api.github.com/repos/acme/agitate', anonymous = true }, function() end)
+
+    assert.is_false(resolved)
+    assert.is_nil(stdin:find('Authorization', 1, true))
+  end)
+
+  it('keeps the cache when an anonymous request is refused', function()
+    http.request({ url = 'https://api.github.com/repos/acme/agitate', anonymous = true }, function() end)
+    on_exit({ code = 0, stdout = '{"message":"Bad credentials"}\n401', stderr = '' })
+
+    assert.are.equal(0, invalidations)
+  end)
+
   it('drops the cached token when GitHub answers 401', function()
     http.request({ url = 'https://api.github.com/user' }, function() end)
     on_exit({ code = 0, stdout = '{"message":"Bad credentials"}\n401', stderr = '' })

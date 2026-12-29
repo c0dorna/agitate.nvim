@@ -201,6 +201,89 @@ describe('service.github', function()
     end)
   end)
 
+  describe('is_public', function()
+    ---@return boolean known, boolean public
+    local function ask()
+      local known, public
+      github.is_public('acme', 'agitate', function(value_known, value_public)
+        known, public = value_known, value_public
+      end)
+
+      return known, public
+    end
+
+    -- Asked before any credential exists, so it must never cost one.
+    it('asks without a credential', function()
+      respond_with(true, { status = 200, body = { private = false }, raw = '{}' })
+      ask()
+
+      assert.is_true(captured_request.anonymous)
+      assert.is_nil(captured_request.token)
+      assert.is_truthy(captured_request.url:find('repos/acme/agitate', 1, true))
+    end)
+
+    it('reads a repository anyone can see as public', function()
+      respond_with(true, { status = 200, body = { private = false }, raw = '{}' })
+
+      local known, public = ask()
+
+      assert.is_true(known)
+      assert.is_true(public)
+    end)
+
+    -- GitHub answers 200 with `private` set when the lookup carried a
+    -- credential that can see it, which a later clone still has to use.
+    it('reads a repository marked private as not public', function()
+      respond_with(true, { status = 200, body = { private = true }, raw = '{}' })
+
+      local known, public = ask()
+
+      assert.is_true(known)
+      assert.is_false(public)
+    end)
+
+    -- A private repository and one that does not exist answer the same 404
+    -- without a credential, so the answer is "not public", never "not there".
+    it('reads a 404 as not public rather than as missing', function()
+      respond_with(true, { status = 404, body = { message = 'Not Found' }, raw = '{}' })
+
+      local known, public = ask()
+
+      assert.is_true(known)
+      assert.is_false(public)
+    end)
+
+    -- A rate limit says nothing about the repository. Reporting it as private
+    -- would send the caller looking for a credential it may not need.
+    it('reports a rate limit as an answer it does not have', function()
+      respond_with(true, { status = 403, body = { message = 'rate limit exceeded' }, raw = '{}' })
+
+      local known, public = ask()
+
+      assert.is_false(known)
+      assert.is_false(public)
+    end)
+
+    it('reports a transport failure as an answer it does not have', function()
+      respond_with(false, { message = 'service.http -- Error: could not start curl.' })
+
+      local known = ask()
+
+      assert.is_false(known)
+    end)
+
+    -- A proxy or a captive portal answers 200 with HTML, which the transport
+    -- reports as no JSON at all. Reading that as public would clone without a
+    -- credential a private repository needs.
+    it('reports a 200 that carried no JSON as an answer it does not have', function()
+      respond_with(true, { status = 200, body = nil, raw = '<html>hello</html>' })
+
+      local known = ask()
+
+      assert.is_false(known)
+    end)
+  end)
+
   describe('create_repository', function()
     it('posts the name and visibility to the given path', function()
       local raw, body = fixture('repo_create_success')

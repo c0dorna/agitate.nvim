@@ -145,6 +145,48 @@ function M.is_organization(name, callback)
   end)
 end
 
+---Reports whether a repository is visible without a credential.
+---
+---Asked anonymously on purpose: the caller is deciding whether it needs a
+---credential at all, and resolving one to find out would be the prompt it is
+---trying to avoid.
+---
+---Three answers, not two. A private repository and one that does not exist
+---both answer 404 to a request carrying nothing, so "not public" is as much as
+---this can say about either. Anything else, a rate limit or an outage page,
+---is reported as not known, because treating it as private sends the caller
+---looking for a credential and treating it as public clones without one.
+---@param owner string
+---@param repository string
+---@param callback fun(known: boolean, public: boolean) `known` is false when the lookup itself could not answer
+function M.is_public(owner, repository, callback)
+  http.request({
+    url = http.github_url('repos/' .. owner .. '/' .. repository),
+    anonymous = true,
+  }, function(request_ok, response)
+    if not request_ok then
+      return callback(false, false)
+    end
+
+    if response.status == 404 then
+      return callback(true, false)
+    end
+
+    if response.status ~= 200 then
+      return callback(false, false)
+    end
+
+    -- `body == nil` is the transport's way of saying the response was not
+    -- JSON, which a proxy or a captive portal produces with a 200. Reading
+    -- that as public would clone a private repository with no credential.
+    if type(response.body) ~= 'table' then
+      return callback(false, false)
+    end
+
+    callback(true, response.body.private ~= true)
+  end)
+end
+
 ---Creates a new remote repository on GitHub.
 ---@param options CreateRepositoryOptions Where and what to create
 ---@param callback fun(ok: boolean, result: GitHubNewRepoSuccessResponse|AgitateError) Completion handler

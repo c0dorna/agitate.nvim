@@ -240,7 +240,13 @@ function M.request(request, callback)
     end
   end
 
-  if request.token ~= nil then
+  if request.anonymous then
+    -- Asked without a credential on purpose, by a caller testing what is
+    -- visible to anyone at all. Resolving one would be exactly the prompt
+    -- that caller is trying to avoid, and a refusal here says nothing about
+    -- the session's own token, so the cache is left alone.
+    spawn(nil, false)
+  elseif request.token ~= nil then
     spawn(request.token, false)
   else
     -- Resolution can prompt a password manager and take seconds, so the
