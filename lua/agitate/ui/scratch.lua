@@ -22,14 +22,20 @@ end
 ---@param name string The buffer name
 ---@param filetype string
 ---@param lines string[]
+---@param opts table|nil `{ keep = boolean }`. A kept buffer survives losing its
+---window, for a view that has to be there to come back to
 ---@return number buffer
-function M.show(name, filetype, lines)
+function M.show(name, filetype, lines, opts)
   local buffer = M.find(name)
 
   if not buffer then
     buffer = vim.api.nvim_create_buf(false, true)
     vim.api.nvim_buf_set_name(buffer, name)
-    vim.api.nvim_set_option_value('bufhidden', 'wipe', { buf = buffer })
+    -- Wiped when it leaves the window, so a one off view does not pile up in
+    -- the buffer list. A kept one is hidden instead: the operations view has
+    -- a clock and a cursor position, and reading an operation's output in the
+    -- same window would otherwise destroy the list the user came from.
+    vim.api.nvim_set_option_value('bufhidden', opts ~= nil and opts.keep and 'hide' or 'wipe', { buf = buffer })
     vim.api.nvim_set_option_value('filetype', filetype, { buf = buffer })
   end
 

@@ -53,6 +53,47 @@ describe('core.op', function()
     assert.is_truthy(core._under_cursor().label:find('GET below', 1, true))
   end)
 
+  -- Reading an operation's output put that buffer in this window, and the
+  -- view was wiped the moment it left it, which closed the list and stopped
+  -- its clock. Reading what an operation wrote should not cost the list.
+  it('survives another buffer taking its window', function()
+    core.List()
+
+    local view = vim.api.nvim_get_current_buf()
+
+    require('agitate.ui.scratch').show('agitate://operations/1/output', 'text', { 'some output' })
+
+    assert.is_true(vim.api.nvim_buf_is_valid(view))
+    assert.is_true(core._ticking())
+  end)
+
+  -- The whole round trip, because the pieces are only useful together: read
+  -- what an operation wrote, close it, and be back on the list.
+  it('opens an operation output and comes back to the list', function()
+    local id = operations.start({ kind = 'git', label = 'clone marker/repo' })
+    operations.append_output(id, 'Cloning into marker...\n')
+    operations.finish(id, 'done')
+
+    core.List()
+
+    local view = vim.api.nvim_get_current_buf()
+
+    for line, text in ipairs(vim.api.nvim_buf_get_lines(view, 0, -1, false)) do
+      if text:find('marker/repo', 1, true) then
+        vim.api.nvim_win_set_cursor(0, { line, 0 })
+      end
+    end
+
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<CR>', true, false, true), 'x', false)
+
+    assert.is_truthy(vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):find('/output', 1, true))
+
+    vim.api.nvim_feedkeys('q', 'x', false)
+
+    assert.are.equal(view, vim.api.nvim_get_current_buf())
+    assert.is_true(core._ticking())
+  end)
+
   it('clears finished operations and leaves running ones', function()
     local running = operations.start({ kind = 'http', label = 'GET one' })
     local finished = operations.start({ kind = 'http', label = 'GET two' })
