@@ -102,15 +102,17 @@ You can easily verify what the commands are and what they do by looking at the
   Takes `-r` for `owner/repo`, or a bare name to clone one of your own, and `-d`
   for where to put it, in that order if you pass them positionally. The
   destination defaults to the repository name under the working directory; a
-  path is taken as the path it is, `~` included, and one that already exists is
-  refused rather than cloned into. The protocol is the one
-  `repo.init.remote_protocol` sets.  
+  path is taken as the path it is, `~` included, and an empty directory that is
+  already there is cloned into, as `git clone` would. A destination holding
+  anything is refused. The protocol is the one `repo.init.remote_protocol`
+  sets.  
   The clone runs in the background with a progress bar in `:AgitateOpList`, and
   is there to cancel from the moment the command is given. Cancelling it usually
   leaves nothing behind, since git removes its own partial clone; whatever does
   survive is removed, and that removal shows up in the list as an operation of
-  its own. The working directory is not changed on completion: the list opens
-  the clone with `o`.  
+  its own. A directory you made yourself is emptied rather than removed, since
+  it was empty when the clone started and the directory is yours. The working
+  directory is not changed on completion: the list opens the clone with `o`.  
   Cloning something public never asks you for anything. Over `ssh` nothing is
   resolved at all, and over `https` a token already resolved this session is
   used as it stands; with none, Agitate asks GitHub whether the repository is
