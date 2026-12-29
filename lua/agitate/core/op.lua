@@ -148,6 +148,42 @@ local function open_target(record)
   end
 end
 
+---Runs again what an operation was started by.
+---
+---The command, not the process. A clone that failed on authentication has to
+---resolve a credential again, and a step that belonged to a chain has to bring
+---its continuation with it, so re-running the stored argument vector would
+---half-finish the work and report success. The arguments go to `vim.cmd` as a
+---list, which hands them to the command as they are rather than rebuilding a
+---command line, so a destination with a space in it needs no escaping and
+---must not be given any.
+---
+---The original record is left as it finished. The retry is a new operation
+---with a new id, so the registry shows both attempts.
+---@param record table
+function M._retry(record)
+  local reason = view.retry_reason(record)
+
+  if reason then
+    return vim.notify(reason, vim.log.levels.WARN)
+  end
+
+  local arguments = record.inputs.args or {}
+
+  -- Said out loud before it runs. The registry has no undo, and `r` next to
+  -- `x` on a keyboard is close enough that the user should see what started.
+  vim.notify('Retrying `:' .. vim.trim(record.inputs.command .. ' ' .. table.concat(arguments, ' ')) .. '`.', vim.log.levels.INFO)
+
+  -- Guarded, because the command is a name stored five minutes ago. Agitate's
+  -- own failures report themselves, but a command that is no longer registered
+  -- raises out of the keymap, which reads as the view being broken.
+  local started, failure = pcall(vim.cmd, { cmd = record.inputs.command, args = arguments })
+
+  if not started then
+    agitate_error.throw('core.op -- Error: could not re-run `:' .. record.inputs.command .. '`.\n' .. tostring(failure))
+  end
+end
+
 ---List what Agitate has in flight, and what it finished recently
 function M.List()
   view.highlights()
@@ -163,7 +199,8 @@ function M.List()
       M._redraw(buffer)
     end,
     ['r'] = function(record)
-      vim.notify(view.retry_reason(record) or 'Nothing to retry.', vim.log.levels.WARN)
+      M._retry(record)
+      M._redraw(buffer)
     end,
     ['o'] = open_target,
   }

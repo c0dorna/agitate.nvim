@@ -77,6 +77,86 @@ describe('core.op', function()
     assert.is_not_nil(operations.get(id))
   end)
 
+  describe('retry', function()
+    local original_cmd, original_notify
+    local ran, notified
+
+    before_each(function()
+      original_cmd, original_notify = vim.cmd, vim.notify
+      ran, notified = {}, ''
+
+      vim.cmd = setmetatable({}, {
+        __call = function(_, command)
+          ran[#ran + 1] = command
+        end,
+      })
+
+      vim.notify = function(message)
+        notified = notified .. tostring(message)
+      end
+    end)
+
+    after_each(function()
+      vim.cmd, vim.notify = original_cmd, original_notify
+    end)
+
+    -- Re-runs the command, not the process: a clone that failed on
+    -- authentication has to resolve a credential again, and a step that was
+    -- part of a chain has to bring its continuation with it.
+    it('re-runs the command a record kept, arguments and all', function()
+      local id = operations.start({
+        kind = 'git',
+        label = 'clone acme/agitate',
+        retryable = true,
+        inputs = { command = 'AgitateRepoClone', args = { '-r', 'acme/agitate', '-d', '/tmp/two words' } },
+      })
+      operations.finish(id, 'failed')
+
+      core._retry(operations.get(id))
+
+      assert.are.same({ cmd = 'AgitateRepoClone', args = { '-r', 'acme/agitate', '-d', '/tmp/two words' } }, ran[1])
+    end)
+
+    -- The registry has no undo, so a key that starts work says what it started.
+    it('says what it re-ran', function()
+      local id = operations.start({
+        kind = 'git',
+        label = 'clone acme/agitate',
+        retryable = true,
+        inputs = { command = 'AgitateRepoClone', args = { '-r', 'acme/agitate' } },
+      })
+      operations.finish(id, 'failed')
+
+      core._retry(operations.get(id))
+
+      assert.is_truthy(notified:find('AgitateRepoClone -r acme/agitate', 1, true))
+    end)
+
+    it('refuses a record that is still running', function()
+      local id = operations.start({
+        kind = 'git',
+        label = 'clone acme/agitate',
+        retryable = true,
+        inputs = { command = 'AgitateRepoClone', args = {} },
+      })
+
+      core._retry(operations.get(id))
+
+      assert.are.equal(0, #ran)
+      assert.is_truthy(notified:find('still running', 1, true))
+    end)
+
+    it('refuses a record that kept nothing to re-run', function()
+      local id = operations.start({ kind = 'http', label = 'GET user' })
+      operations.finish(id, 'failed')
+
+      core._retry(operations.get(id))
+
+      assert.are.equal(0, #ran)
+      assert.is_truthy(notified:find('cannot be retried', 1, true))
+    end)
+  end)
+
   it('registers its command', function()
     require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
 

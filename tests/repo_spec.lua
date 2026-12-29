@@ -2,15 +2,20 @@ describe('core.repo clone', function()
   local core = require('agitate.core.repo')
   local util = require('agitate.util')
   local token = require('agitate.service.token')
+  local github = require('agitate.service.github')
   local operations = require('agitate.operations')
   local original = {}
   local runs, options_of, notified, cancelled, deleted, existing
+  local lookups, quiet_asks, full_asks, cached_token, visibility, invalidations
 
   before_each(function()
     original = {
       async = util.git_async,
       resolve = token.resolve,
       username = token.username,
+      cached = token.cached,
+      invalidate = token.invalidate,
+      is_public = github.is_public,
       notify = vim.notify,
       delete = vim.fn.delete,
       isdirectory = vim.fn.isdirectory,
@@ -21,6 +26,17 @@ describe('core.repo clone', function()
     require('agitate').setup({ github_username = 'acme' })
 
     runs, options_of, notified, cancelled, deleted, existing = {}, {}, '', false, {}, {}
+    lookups, quiet_asks, full_asks, cached_token, visibility, invalidations = {}, 0, 0, nil, { known = true, public = false }, 0
+
+    token.cached = function()
+      return cached_token
+    end
+
+    github.is_public = function(owner, repository, callback)
+      lookups[#lookups + 1] = owner .. '/' .. repository
+
+      callback(visibility.known, visibility.public)
+    end
 
     vim.notify = function(message)
       notified = notified .. tostring(message)
@@ -49,8 +65,18 @@ describe('core.repo clone', function()
       return 0
     end
 
-    token.resolve = function(callback)
+    token.resolve = function(callback, opts)
+      if opts ~= nil and opts.quiet then
+        quiet_asks = quiet_asks + 1
+      else
+        full_asks = full_asks + 1
+      end
+
       callback('ghp_secret', 'command')
+    end
+
+    token.invalidate = function()
+      invalidations = invalidations + 1
     end
 
     util.git_async = function(argv, opts, callback)
@@ -65,7 +91,8 @@ describe('core.repo clone', function()
 
   after_each(function()
     util.git_async, token.resolve, vim.notify = original.async, original.resolve, original.notify
-    token.username = original.username
+    token.username, token.cached, github.is_public = original.username, original.cached, original.is_public
+    token.invalidate = original.invalidate
     vim.fn.delete, vim.fn.isdirectory, vim.fn.getcwd = original.delete, original.isdirectory, original.getcwd
     require('agitate.config').options = original.options
   end)
@@ -208,6 +235,163 @@ describe('core.repo clone', function()
     token.username = original.username
 
     assert.are.equal('https://github.com/octocat/agitate.git', runs[1][2])
+  end)
+
+  -- A session that has already resolved a token pays nothing to use it, and
+  -- a private repository would need it anyway.
+  it('uses a token the session already has, without any lookup', function()
+    cached_token = 'ghp_cached'
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.same({}, lookups)
+    assert.are.equal(0, quiet_asks)
+    assert.are.equal('ghp_cached', options_of.clone.env.AGITATE_TOKEN)
+  end)
+
+  -- The whole point: cloning something anyone can read must never stop to ask
+  -- a password manager for a credential git will not use.
+  it('clones a public repository with no credential and no resolution', function()
+    visibility = { known = true, public = true }
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.same({ 'octocat/agitate' }, lookups)
+    assert.are.equal(0, quiet_asks)
+    assert.are.equal(0, full_asks)
+    assert.is_nil(options_of.clone.env.AGITATE_TOKEN)
+    assert.is_nil(options_of.clone.env.GIT_CONFIG_COUNT)
+  end)
+
+  it('resolves quietly for a repository that is not public', function()
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.same({ 'octocat/agitate' }, lookups)
+    assert.are.equal(1, quiet_asks)
+    assert.are.equal('ghp_secret', options_of.clone.env.AGITATE_TOKEN)
+  end)
+
+  -- A rate limited lookup says nothing about the repository, so the clone
+  -- takes the credential it can get without asking and goes ahead.
+  it('resolves quietly when the lookup could not answer', function()
+    visibility = { known = false, public = false }
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.equal(1, quiet_asks)
+    assert.are.equal('ghp_secret', options_of.clone.env.AGITATE_TOKEN)
+  end)
+
+  -- The owner's rule: get it without asking if that is possible, and ask when
+  -- it is not. A repository that needs a credential and a session that has
+  -- none to offer quietly is exactly the case where asking is justified.
+  it('asks the configured command when nothing quiet answered', function()
+    token.resolve = function(callback, opts)
+      if opts ~= nil and opts.quiet then
+        quiet_asks = quiet_asks + 1
+
+        return callback(nil, nil)
+      end
+
+      full_asks = full_asks + 1
+
+      callback('ghp_fromcommand', 'command')
+    end
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.equal(1, quiet_asks)
+    assert.are.equal(1, full_asks)
+    assert.are.equal('ghp_fromcommand', options_of.clone.env.AGITATE_TOKEN)
+  end)
+
+  -- A credential that did not open the repository is not the session's answer
+  -- any more, the way the transport treats a 401.
+  it('drops the session token when the clone could not authenticate', function()
+    cached_token = 'ghp_stale'
+
+    util.git_async = function(argv, opts, callback)
+      runs[#runs + 1] = argv
+      options_of[argv[1]] = opts
+
+      callback({ "fatal: Authentication failed for 'https://github.com/octocat/agitate.git/'" }, false, false)
+
+      return 1
+    end
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.equal(1, invalidations)
+  end)
+
+  -- The repository may genuinely not be there, and the credential may be
+  -- perfectly good. Dropping it would re-prompt for nothing.
+  it('keeps the session token when git only said the repository was not found', function()
+    cached_token = 'ghp_fine'
+
+    util.git_async = function(argv, opts, callback)
+      runs[#runs + 1] = argv
+      options_of[argv[1]] = opts
+
+      callback({ 'remote: Repository not found.' }, false, false)
+
+      return 1
+    end
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.equal(0, invalidations)
+  end)
+
+  -- ssh authenticates with keys. There is nothing to look up and nothing to
+  -- resolve, so neither should happen.
+  it('asks nothing at all over ssh', function()
+    require('agitate').setup({ github_username = 'acme', repo = { init = { remote_protocol = 'ssh' } } })
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.are.same({}, lookups)
+    assert.are.equal(0, quiet_asks)
+    assert.are.equal(1, #runs)
+  end)
+
+  it('keeps the command that started it, so the operation can be retried', function()
+    core.Clone({ 'octocat/agitate', 'elsewhere' })
+
+    local clone = nil
+
+    for _, record in ipairs(operations.list(nil)) do
+      if record.label == 'clone octocat/agitate' then
+        clone = record
+      end
+    end
+
+    assert.is_not_nil(clone)
+    assert.is_true(clone.retryable)
+    assert.are.equal('AgitateRepoClone', clone.inputs.command)
+
+    -- The name is only useful if it is a command. A typo here would otherwise
+    -- pass every test and fail the one time a user pressed `r`.
+    assert.is_true(vim.fn.exists(':' .. clone.inputs.command) > 0)
+    assert.are.same({ '-r', 'octocat/agitate', '-d', '/tmp/work/elsewhere' }, clone.inputs.args)
+  end)
+
+  -- git reports this in its own words and the user can act on it, which a
+  -- generic "could not clone" does not tell them.
+  it('names authentication when that is what the clone failed on', function()
+    util.git_async = function(argv, opts, callback)
+      runs[#runs + 1] = argv
+      options_of[argv[1]] = opts
+
+      callback({ 'remote: Repository not found.', "fatal: Authentication failed for 'https://github.com/octocat/agitate.git/'" }, false, false)
+
+      return 1
+    end
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.is_truthy(notified:find('credential', 1, true))
+    assert.is_truthy(notified:find('r` in `:AgitateOpList', 1, true))
   end)
 
   -- The common case. A public clone needs no credential, and offering one

@@ -110,7 +110,16 @@ You can easily verify what the commands are and what they do by looking at the
   leaves nothing behind, since git removes its own partial clone; whatever does
   survive is removed, and that removal shows up in the list as an operation of
   its own. The working directory is not changed on completion: the list opens
-  the clone with `o`.
+  the clone with `o`.  
+  Cloning something public never asks you for anything. Over `ssh` nothing is
+  resolved at all, and over `https` a token already resolved this session is
+  used as it stands; with none, Agitate asks GitHub whether the repository is
+  public and clones it with no credential if it is. Only a repository that is
+  private, absent, or whose visibility could not be read looks for a
+  credential, and it looks in order: the session's, then `gh`, and your
+  configured command last, since that is the one that can stop and ask you for
+  something. A clone git refuses for authentication says so and drops the
+  credential it used, so pressing `r` on the operation resolves a fresh one.
 - `:AgitateRepoVisibility` - Change a repository between public and private.  
   Takes `-v` for the visibility (`public` or `private`, required), `-u` for the
   owner and `-r` for the repository, in that order if you pass them
@@ -239,10 +248,13 @@ and repository anywhere below.
 
 - `:AgitateOpList` - List what Agitate has in flight, and what it finished in
   the last five minutes.  
-  In the list: `<CR>` shows what an operation has written, `x` cancels it, `o`
-  opens what it concerns, `C` forgets the finished ones and `q` quits. `r`
-  retries, and for now reports why it cannot: nothing yet keeps what it was
-  given, because a request's would include your token.  
+  In the list: `<CR>` shows what an operation has written, `x` cancels it, `r`
+  retries it, `o` opens what it concerns, `C` forgets the finished ones and `q`
+  quits. A retry re-runs the command the operation was started by, as a new
+  entry in the list, and says what it re-ran before it starts. Not everything
+  can be retried: a step that belonged to a longer command would half-finish
+  it, and a request keeps nothing to re-run yet. The list says which it is when
+  you press the key.  
   Running work shows how long it has been going, finished work how long before
   the record is forgotten. Work that reports a fraction gets a bar and the name
   of the phase it is measuring, since a clone runs two of them and the bar
@@ -327,7 +339,10 @@ argument vector, a string runs through `sh -c` so a pipeline works. The token is
 the first line of what the command prints, so an entry that carries metadata
 below it works as it stands. The command runs once per session, gets ten seconds
 to answer, and its output never reaches a buffer, a message or the operations
-list.
+list. It is also the only source that can stop and ask you for something, so
+work that may not need a credential at all, cloning a public repository for
+instance, asks `gh` and the session cache first and runs the command only when
+it turns out to be needed.
 
 Resolution order is `github_access_token`, then `github_access_token_cmd`, then
 `gh auth token`. The **Repo** commands only work with GitHub repositories for now.

@@ -127,7 +127,10 @@ function M.retry_reason(record)
     return 'that one is still running. Cancel it first.'
   end
 
-  if not record.retryable or not record.inputs then
+  -- Inputs are the command that started the operation, which is what a retry
+  -- re-runs. A record carrying anything else kept nothing runnable, which is
+  -- the same answer as a record that kept nothing at all.
+  if not record.retryable or type(record.inputs) ~= 'table' or not record.inputs.command then
     return 'that one cannot be retried, it did not keep what it was given.'
   end
 end

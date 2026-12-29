@@ -97,8 +97,14 @@ describe('ui.operations', function()
     assert.is_truthy(ui.retry_reason({ state = 'running', retryable = true, inputs = {} }):find('running', 1, true))
   end)
 
+  -- Inputs are the command that started the operation. A record carrying
+  -- something else kept nothing this view knows how to run again.
+  it('refuses retry on inputs that name no command', function()
+    assert.is_truthy(ui.retry_reason({ state = 'failed', retryable = true, inputs = { path = 'user' } }):find('retried', 1, true))
+  end)
+
   it('allows retry on a finished operation that kept its inputs', function()
-    assert.is_nil(ui.retry_reason({ state = 'failed', retryable = true, inputs = {} }))
+    assert.is_nil(ui.retry_reason({ state = 'failed', retryable = true, inputs = { command = 'AgitateRepoClone' } }))
   end)
 
   it('defines its highlight groups as overridable links', function()
