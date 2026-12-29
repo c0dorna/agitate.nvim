@@ -32,18 +32,19 @@ describe('service.token', function()
 
   describe('resolve', function()
     local original_system, original_executable, original_options
-    local spawned, on_exit, hold
+    local spawned, spawned_opts, on_exit, hold
 
     before_each(function()
       original_system, original_executable = vim.system, vim.fn.executable
-      spawned, on_exit, hold = {}, nil, false
+      spawned, spawned_opts, on_exit, hold = {}, {}, nil, false
 
       vim.fn.executable = function()
         return 1
       end
 
-      vim.system = function(argv, _, callback)
+      vim.system = function(argv, opts, callback)
         spawned[#spawned + 1] = argv
+        spawned_opts[#spawned_opts + 1] = opts
         on_exit = callback
 
         if not hold then
@@ -219,6 +220,96 @@ describe('service.token', function()
       end)
 
       assert.are.equal(2, #spawned)
+    end)
+
+    -- `pass show <entry>` prints the secret on line one and metadata below it.
+    -- Carrying the whole blob through builds an Authorization header out of the
+    -- token and the metadata glued together, which 401s on every request.
+    it('takes the first line of a command that prints more than the token', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      vim.system = function(argv, _, callback)
+        spawned[#spawned + 1] = argv
+        callback({ code = 0, stdout = 'ghp_fromcommand\nlogin: octocat\nurl: github.com\n', stderr = '' })
+        return { kill = function() end }
+      end
+
+      local value, source = settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal('ghp_fromcommand', value)
+      assert.are.equal('command', source)
+    end)
+
+    -- A command that waits on a prompt nobody answers would otherwise hold
+    -- every GitHub command in the session behind it until the editor restarts.
+    it('bounds the command with a timeout', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal(10000, spawned_opts[1].timeout)
+    end)
+
+    -- A killed process arrives with `code = 0` and the signal carrying the
+    -- reason, so whatever it had printed by then is a fragment of a token.
+    it('ignores the output of a command the timeout killed', function()
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      vim.system = function(argv, _, callback)
+        spawned[#spawned + 1] = argv
+        callback(argv[1] == 'pass' and { code = 0, signal = 15, stdout = 'ghp_par', stderr = '' } or { code = 0, stdout = 'ghp_fromgh\n', stderr = '' })
+        return { kill = function() end }
+      end
+
+      local value, source = settled(function(done)
+        token.resolve(done)
+      end)
+
+      assert.are.equal('ghp_fromgh', value)
+      assert.are.equal('gh', source)
+    end)
+
+    -- `:AgitateTokenReload` run while the first resolution is still prompting
+    -- must not re-cache the value that drop was meant to throw away.
+    it('starts fresh work for a caller that arrives after an invalidate mid flight', function()
+      hold = true
+      config.options.github_access_token_cmd = { 'pass', 'show', 'gh' }
+
+      local before = {}
+      token.resolve(function(resolved)
+        before[#before + 1] = resolved
+      end)
+
+      local stale_exit = on_exit
+      token.invalidate()
+
+      local after = {}
+      token.resolve(function(resolved)
+        after[#after + 1] = resolved
+      end)
+
+      assert.are.equal(2, #spawned)
+
+      stale_exit({ code = 0, stdout = 'ghp_stale\n', stderr = '' })
+      vim.wait(2000, function()
+        return #before == 1
+      end)
+
+      on_exit({ code = 0, stdout = 'ghp_fresh\n', stderr = '' })
+      vim.wait(2000, function()
+        return #after == 1
+      end)
+
+      -- The caller from before the drop is still answered: it asked first.
+      assert.are.same({ 'ghp_stale' }, before)
+      assert.are.same({ 'ghp_fresh' }, after)
+      assert.are.equal('ghp_fresh', (settled(function(done)
+        token.resolve(done)
+      end)))
     end)
   end)
 

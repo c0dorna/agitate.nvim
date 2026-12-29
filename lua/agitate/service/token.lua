@@ -1,15 +1,24 @@
 local M = {}
 
----Trims surrounding whitespace and reports nothing for an empty result.
+---Milliseconds a token command gets before it is killed.
+local TIMEOUT = 10000
+
+---Takes the first non-blank line and reports nothing for an empty result.
 ---
 ---A token command almost always prints a trailing newline, and a credential
 ---with one in it does not exist, so the trimmed value is the only one worth
 ---carrying. An empty string is reported as nothing so every caller has one
 ---answer to test rather than two.
+---
+---The first line, not the whole output: `pass show <entry>` prints the secret
+---on line one and its metadata below, which is what the recipes in the README
+---mean. Carrying the blob through would build an Authorization header out of
+---the credential with the metadata glued onto it, and every request would then
+---answer 401, drop the cache and ask the password manager again.
 ---@param text string|nil
 ---@return string|nil
 local function trimmed(text)
-  local value = text and text:match('^%s*(.-)%s*$') or ''
+  local value = (text and text:match('^%s*([^\r\n]+)') or ''):match('^(.-)%s*$')
 
   return value ~= '' and value or nil
 end
@@ -25,12 +34,22 @@ end
 ---A non-zero exit resolves to nothing rather than to an error. A password
 ---manager that is locked, a `gh` that is not logged in and a typo in the
 ---command are all the same thing from here: this source has no token, try the
----next one.
+---next one. A command killed by the timeout joins them: it arrives with
+---`code = 0` and the signal carrying the reason, and whatever it had printed
+---by then is a fragment of a credential rather than one.
 ---@param argv string[]
 ---@param callback fun(value: string|nil)
 local function run(argv, callback)
-  local started = pcall(vim.system, argv, { text = true }, function(completed)
-    callback(completed.code == 0 and trimmed(completed.stdout) or nil)
+  -- Bounded, because nothing else can bound it. A command that waits on a
+  -- prompt nobody answers holds every GitHub command in the session behind it:
+  -- the resolution is deliberately absent from the operations registry, so
+  -- there is no record to cancel and no handle to kill. Ten seconds is long
+  -- for a password manager that is going to answer at all, and a timeout is
+  -- read as this source having no token, which the fall-through handles.
+  local started = pcall(vim.system, argv, { text = true, timeout = TIMEOUT }, function(completed)
+    local finished = completed.code == 0 and (completed.signal == nil or completed.signal == 0)
+
+    callback(finished and trimmed(completed.stdout) or nil)
   end)
 
   if not started then
@@ -39,29 +58,46 @@ local function run(argv, callback)
 end
 
 ---A resolution that is cached for the session and shared by every waiter.
+---
+---`generation` counts the drops. A resolution started before a drop answers
+---the waiters it collected and nothing else: its value is the one the drop
+---threw away.
 ---@class TokenState
 ---@field resolved boolean
 ---@field value string|nil
 ---@field source string|nil
+---@field generation integer
 ---@field waiters fun(value: string|nil, source: string|nil)[]
+---@field dropped table<integer, fun(value: string|nil, source: string|nil)[]>
 
 ---@type TokenState
-local token_state = { resolved = false, waiters = {} }
+local token_state = { resolved = false, generation = 1, waiters = {}, dropped = {} }
 
 ---@type TokenState
-local username_state = { resolved = false, waiters = {} }
+local username_state = { resolved = false, generation = 1, waiters = {}, dropped = {} }
 
----Caches a resolution and answers everyone who asked for it.
+---Answers everyone who asked for a resolution, and caches it if it is current.
+---
+---A resolution whose generation has been dropped is still delivered, because
+---those callers asked before the drop and are owed an answer, but it is not
+---written back to the cache: `:AgitateTokenReload` and a 401 both exist to get
+---rid of exactly that value.
 ---@param state TokenState
+---@param generation integer
 ---@param value string|nil
 ---@param source string|nil
-local function answer(state, value, source)
-  state.resolved, state.value, state.source = true, value, source
+local function answer(state, generation, value, source)
+  local waiters
 
-  -- Taken and replaced before the loop. A waiter is free to ask again, and
-  -- appending to the list being iterated would hand it the stale answer.
-  local waiters = state.waiters
-  state.waiters = {}
+  if generation == state.generation then
+    state.resolved, state.value, state.source = true, value, source
+
+    -- Taken and replaced before the loop. A waiter is free to ask again, and
+    -- appending to the list being iterated would hand it the stale answer.
+    waiters, state.waiters = state.waiters, {}
+  else
+    waiters, state.dropped[generation] = state.dropped[generation] or {}, nil
+  end
 
   for _, waiter in ipairs(waiters) do
     -- Resolution completes in a fast event context, where most of `vim.api`
@@ -124,11 +160,12 @@ function M.resolve(callback)
     return
   end
 
+  local generation = token_state.generation
   local options = require('agitate.config').options
   local configured = trimmed(options.github_access_token)
 
   if configured then
-    return answer(token_state, configured, 'config')
+    return answer(token_state, generation, configured, 'config')
   end
 
   -- Read here, on the main loop, rather than inside a completion handler:
@@ -138,18 +175,18 @@ function M.resolve(callback)
 
   local function try_gh()
     if not has_gh then
-      return answer(token_state, nil, nil)
+      return answer(token_state, generation, nil, nil)
     end
 
     run({ 'gh', 'auth', 'token' }, function(value)
-      answer(token_state, value, value and 'gh' or nil)
+      answer(token_state, generation, value, value and 'gh' or nil)
     end)
   end
 
   if options.github_access_token_cmd then
     return run(M._argv(options.github_access_token_cmd), function(value)
       if value then
-        return answer(token_state, value, 'command')
+        return answer(token_state, generation, value, 'command')
       end
 
       try_gh()
@@ -169,19 +206,37 @@ function M.username(callback)
     return
   end
 
+  local generation = username_state.generation
   local configured = trimmed(require('agitate.config').options.github_username)
 
   if configured then
-    return answer(username_state, configured, 'config')
+    return answer(username_state, generation, configured, 'config')
   end
 
   if vim.fn.executable('gh') ~= 1 then
-    return answer(username_state, nil, nil)
+    return answer(username_state, generation, nil, nil)
   end
 
   run({ 'gh', 'api', 'user', '--jq', '.login' }, function(value)
-    answer(username_state, value, value and 'gh' or nil)
+    answer(username_state, generation, value, value and 'gh' or nil)
   end)
+end
+
+---Drops a state's cached resolution and sets the one in flight aside.
+---
+---The waiters move with the generation they joined, so a resolution that is
+---still running answers them and nothing more, and the next caller starts work
+---of its own rather than queueing behind a value this drop rejected.
+---@param state TokenState
+local function drop(state)
+  state.resolved, state.value, state.source = false, nil, nil
+
+  if #state.waiters > 0 then
+    state.dropped[state.generation] = state.waiters
+    state.waiters = {}
+  end
+
+  state.generation = state.generation + 1
 end
 
 ---Drops both cached resolutions.
@@ -190,8 +245,8 @@ end
 ---command, and by `:AgitateTokenReload`. A resolution already in flight keeps
 ---its waiters and still answers them: they asked before the drop.
 function M.invalidate()
-  token_state.resolved, token_state.value, token_state.source = false, nil, nil
-  username_state.resolved, username_state.value, username_state.source = false, nil, nil
+  drop(token_state)
+  drop(username_state)
 end
 
 return M
