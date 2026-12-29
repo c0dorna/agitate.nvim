@@ -461,6 +461,35 @@ describe('util.origin_repository', function()
     assert.are.equal('git@gitlab.com:acme/agitate.git', remote)
   end)
 
+  -- A remote can carry the credential in it, and the caller that asks for this
+  -- is the one that writes it into a health report and `:messages`.
+  it('strips a credential out of a remote it hands back', function()
+    util.git_async = function(_, _, callback)
+      callback({ 'https://octocat:ghp_secret@gitlab.com/acme/agitate.git' }, true, false)
+    end
+
+    local remote
+    util.origin_repository(function(_, _, value_remote)
+      remote = value_remote
+    end)
+
+    assert.are.equal('https://gitlab.com/acme/agitate.git', remote)
+    assert.is_nil(remote:find('ghp_secret', 1, true))
+  end)
+
+  it('leaves an scp style remote as it is, having no password to strip', function()
+    util.git_async = function(_, _, callback)
+      callback({ 'git@gitlab.com:acme/agitate.git' }, true, false)
+    end
+
+    local remote
+    util.origin_repository(function(_, _, value_remote)
+      remote = value_remote
+    end)
+
+    assert.are.equal('git@gitlab.com:acme/agitate.git', remote)
+  end)
+
   it('hands back nothing at all when there is no origin', function()
     util.git_async = function(_, _, callback)
       callback({ 'fatal: No such remote' }, false, false)

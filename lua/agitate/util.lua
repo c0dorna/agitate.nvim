@@ -108,6 +108,26 @@ function M.parse_github_remote(url)
   return owner, (repository:gsub('%.git$', ''))
 end
 
+---Removes anything secret from a remote before it is shown to anyone.
+---
+---`https://user:token@host/owner/repo.git` is a remote git accepts and people
+---really do configure, and the credential in it is as secret as the one in the
+---configuration. The userinfo goes, and so does a query or a fragment, which
+---some hosts use to carry a token.
+---
+---Only for a URL with a scheme. `git@github.com:owner/repo.git` is scp syntax,
+---where the part before the colon is a user name and cannot be a password, and
+---stripping it would leave an address that reads as a bare host.
+---@param remote string|nil
+---@return string|nil
+function M.redact_remote(remote)
+  if type(remote) ~= 'string' then
+    return nil
+  end
+
+  return (remote:gsub('^(%a[%w+.%-]*://)[^/]*@', '%1'):gsub('[?#].*$', ''))
+end
+
 ---Reads the owner and repository from the `origin` remote of the current
 ---repository, so commands can default to the checkout the user is sitting in.
 ---
@@ -125,7 +145,9 @@ function M.origin_repository(callback)
     -- The remote rides along when it could not be read as a GitHub one, so a
     -- caller can tell "there is no origin here" from "origin points somewhere
     -- this plugin cannot talk to", which are different things to be told.
-    callback(owner, repository, owner == nil and output[1] or nil)
+    -- Redacted, because a remote can carry a credential in it and the caller
+    -- that asks this is the one that puts it on the screen.
+    callback(owner, repository, owner == nil and M.redact_remote(output[1]) or nil)
   end)
 end
 

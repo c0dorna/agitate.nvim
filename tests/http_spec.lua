@@ -110,6 +110,16 @@ describe('service.http', function()
       assert.is_nil(status)
     end)
 
+    -- A fine grained token sends the scope header empty, which is a different
+    -- thing from a curl too old to report one, but reads the same from here.
+    it('reports no header for one the server sent empty', function()
+      local body, status, captured = http._split_response('{}\n\n200', true)
+
+      assert.are.equal('{}', body)
+      assert.are.equal(200, status)
+      assert.is_nil(captured)
+    end)
+
     it('handles an empty body', function()
       local body, status = http._split_response('\n204')
 
