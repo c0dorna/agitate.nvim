@@ -10,6 +10,7 @@ describe('core.repo clone', function()
     original = {
       async = util.git_async,
       resolve = token.resolve,
+      username = token.username,
       notify = vim.notify,
       delete = vim.fn.delete,
       isdirectory = vim.fn.isdirectory,
@@ -33,8 +34,17 @@ describe('core.repo clone', function()
       return existing[path] and 1 or 0
     end
 
+    -- Answers the way `vim.fn.delete` really does: 0 for a path it removed,
+    -- -1 for one that is not there. A stub that always answered 0 read "git
+    -- already cleaned up after itself" as a removal that worked.
     vim.fn.delete = function(path, flags)
       deleted[#deleted + 1] = { path = path, flags = flags }
+
+      if not existing[path] then
+        return -1
+      end
+
+      existing[path] = nil
 
       return 0
     end
@@ -55,6 +65,7 @@ describe('core.repo clone', function()
 
   after_each(function()
     util.git_async, token.resolve, vim.notify = original.async, original.resolve, original.notify
+    token.username = original.username
     vim.fn.delete, vim.fn.isdirectory, vim.fn.getcwd = original.delete, original.isdirectory, original.getcwd
     require('agitate.config').options = original.options
   end)
@@ -170,18 +181,128 @@ describe('core.repo clone', function()
     assert.is_truthy(notified:find('no repository', 1, true))
   end)
 
+  -- A path is what the flag invites, and joining one onto the working
+  -- directory cloned into `/tmp/work/~/src/agitate` or `/tmp/work//home/...`.
+  it('takes a destination that is already a path for the path it is', function()
+    core.Clone({ 'octocat/agitate', '/elsewhere/agitate' })
+
+    assert.are.equal('/elsewhere/agitate', runs[1][3])
+  end)
+
+  it('expands a destination written from the home directory', function()
+    core.Clone({ 'octocat/agitate', '~/src/agitate' })
+
+    assert.are.equal(vim.fn.expand('~') .. '/src/agitate', runs[1][3])
+  end)
+
+  -- `Create` and `Init` both resolve the login when the option is unset, and
+  -- the bare name is the form that needs it most.
+  it('resolves the account for a bare name from gh', function()
+    require('agitate').setup({})
+    token.username = function(callback)
+      callback('octocat', 'gh')
+    end
+
+    core.Clone({ 'agitate' })
+
+    token.username = original.username
+
+    assert.are.equal('https://github.com/octocat/agitate.git', runs[1][2])
+  end)
+
+  -- The common case. A public clone needs no credential, and offering one
+  -- that does not exist would set a helper with an empty token in it.
+  it('sets no credential configuration when no token resolved', function()
+    token.resolve = function(callback)
+      callback(nil, nil)
+    end
+
+    core.Clone({ 'octocat/agitate' })
+
+    assert.is_nil(options_of.clone.env.AGITATE_TOKEN)
+    assert.is_nil(options_of.clone.env.GIT_CONFIG_COUNT)
+    assert.are.equal('0', options_of.clone.env.GIT_TERMINAL_PROMPT)
+  end)
+
+  -- Resolution can sit for seconds on a locked password manager. The
+  -- transport registers before it resolves for the same reason: an operation
+  -- nobody can see is an operation nobody can stop.
+  it('registers the clone before the token resolves', function()
+    local answer
+    token.resolve = function(callback)
+      answer = callback
+    end
+
+    core.Clone({ 'octocat/agitate' })
+
+    local pending = nil
+
+    for _, record in ipairs(operations.list(nil)) do
+      if record.label:find('octocat/agitate', 1, true) and record.kind == 'git' then
+        pending = record
+      end
+    end
+
+    assert.is_not_nil(pending)
+    assert.are.equal(0, #runs)
+
+    answer('ghp_secret', 'command')
+
+    assert.are.equal(1, #runs)
+  end)
+
+  it('starts no clone when the operation was cancelled while the token resolved', function()
+    local answer
+    token.resolve = function(callback)
+      answer = callback
+    end
+
+    core.Clone({ 'octocat/agitate' })
+
+    for _, record in ipairs(operations.list(nil)) do
+      if record.label:find('octocat/agitate', 1, true) and record.kind == 'git' then
+        operations.cancel(record.id)
+      end
+    end
+
+    answer('ghp_secret', 'command')
+
+    assert.are.equal(0, #runs)
+    assert.are.same({}, deleted)
+  end)
+
   describe('cancelling', function()
-    it('removes the half written clone and records the removal', function()
+    ---Cancels the clone, leaving the destination on disk or not.
+    ---@param survives boolean Whether git left its partial clone behind
+    local function cancel_clone(survives)
       cancelled = true
 
+      util.git_async = function(argv, opts, callback)
+        runs[#runs + 1] = argv
+        options_of[argv[1]] = opts
+
+        if survives then
+          existing[opts.target] = true
+        end
+
+        callback({}, false, true)
+
+        return 1
+      end
+
       core.Clone({ 'octocat/agitate' })
+    end
+
+    -- The `SIGKILL` case. git removes its own partial clone when it is asked
+    -- to stop politely, so a directory still there is one nothing cleaned up.
+    it('removes a half written clone that outlived the cancel', function()
+      cancel_clone(true)
 
       assert.are.same({ { path = '/tmp/work/agitate', flags = 'rf' } }, deleted)
 
-      local records = operations.list(nil)
       local found = false
 
-      for _, record in ipairs(records) do
+      for _, record in ipairs(operations.list(nil)) do
         if record.label:find('/tmp/work/agitate', 1, true) and record.kind == 'clean' then
           found = true
         end
@@ -190,19 +311,29 @@ describe('core.repo clone', function()
       assert.is_true(found)
     end)
 
-    -- An empty directory the user made themselves is a directory git cloned
-    -- into, not one it created, so removing it would delete their work.
-    it('leaves a destination that was already there alone', function()
-      cancelled = true
-      existing['/tmp/work/agitate'] = nil
+    -- The ordinary case: `SIGTERM` first, and git removes the directory it
+    -- created before it exits. Deleting nothing is the whole job, so reporting
+    -- a failure for it told the user to clean up something already gone.
+    it('reports a cancel git cleaned up after, without an error', function()
+      -- Records outlive a test, so only the ones this cancel added count.
+      local before = {}
 
-      core.Clone({ 'octocat/agitate', 'mine' })
-      deleted = {}
+      for _, record in ipairs(operations.list(nil)) do
+        before[record.id] = true
+      end
 
-      existing['/tmp/work/mine'] = true
-      core.Clone({ 'octocat/agitate', 'mine' })
+      cancel_clone(false)
 
       assert.are.same({}, deleted)
+      assert.is_truthy(notified:find('Cancelled', 1, true))
+      assert.is_nil(notified:find('could not be removed', 1, true))
+      assert.is_nil(notified:find('There was an error', 1, true))
+
+      for _, record in ipairs(operations.list(nil)) do
+        if not before[record.id] then
+          assert.are_not.equal('clean', record.kind)
+        end
+      end
     end)
   end)
 end)

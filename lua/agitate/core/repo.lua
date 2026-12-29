@@ -359,6 +359,27 @@ function M._clone_target(argument, username)
   return username, argument
 end
 
+---Resolves where a clone should land.
+---
+---A destination is a path, so one that is already absolute or written from the
+---home directory is taken as it stands. Joining it onto the working directory
+---cloned into `<cwd>/~/src/agitate`, which git creates without complaint, so
+---the tree appeared somewhere the user never named.
+---@param value string|nil What `-d` was given, if anything
+---@param repository string
+---@return string
+function M._clone_destination(value, repository)
+  local target = vim.fs.normalize(value or repository)
+
+  -- The working directory, not the buffer's. Cloning is about where the user
+  -- is, not which repository the file they have open belongs to.
+  if target:sub(1, 1) ~= '/' then
+    target = vim.fn.getcwd() .. '/' .. target
+  end
+
+  return (target:gsub('(.)/+$', '%1'))
+end
+
 ---Clones a GitHub repository.
 ---@param optional_parameters? string[] Parameters can be passed in order or explicitly
 ---with their corresponding flags:
@@ -379,12 +400,31 @@ function M.Clone(optional_parameters)
   local owner, repository = M._clone_target(parameters['-r'], options.github_username)
 
   if not owner then
+    local bare = parameters['-r']
+
+    -- A bare name with no account to put it under is the one case worth
+    -- asking `gh` about, and the only reason it can fail here. `Create` and
+    -- `Init` resolve their login the same way, so the clone matches them.
+    if not options.github_username and type(bare) == 'string' and bare ~= '' and not bare:find('/') then
+      return require('agitate.service.token').username(function(login)
+        if not login then
+          return agitate_error.throw('core.repo.Clone -- Error: no account to clone `' .. bare .. '` from. Pass `owner/repo`, or set `github_username`.')
+        end
+
+        local retry = { '-r', login .. '/' .. bare }
+
+        if parameters['-d'] then
+          vim.list_extend(retry, { '-d', parameters['-d'] })
+        end
+
+        M.Clone(retry)
+      end)
+    end
+
     return agitate_error.throw('core.repo.Clone -- Error: no repository to clone. Pass `owner/repo`, or a bare name to clone one of your own.')
   end
 
-  -- The working directory, not the buffer's. Cloning is about where the user
-  -- is, not which repository the file they have open belongs to.
-  local destination = vim.fn.getcwd() .. '/' .. (parameters['-d'] or repository)
+  local destination = M._clone_destination(parameters['-d'], repository)
 
   -- git refuses a destination that is not an empty directory, but an empty one
   -- it would clone into, and the cancel path must never remove a directory the
@@ -399,8 +439,29 @@ function M.Clone(optional_parameters)
     return agitate_error.throw('core.repo.Clone -- Error: `repo.init.remote_protocol` expects `https` or `ssh`, got `' .. tostring(protocol) .. '`')
   end
 
+  -- Registered before the credential is resolved, the way the transport does
+  -- it: a token command can sit for seconds on a locked password manager, and
+  -- for that whole window the clone is something the user can see and stop.
+  --
+  -- Labelled with the repository rather than the URL. A row carries a progress
+  -- bar, a percentage, a timer and the phase beside it, and the URL pushed
+  -- that past the width of an ordinary split.
+  local id = operations.start({
+    kind = 'git',
+    label = 'clone ' .. owner .. '/' .. repository,
+    target = destination,
+  })
+
   require('agitate.service.token').resolve(function(token)
-    M._clone(util.build_github_remote_url(owner, repository, protocol), destination, token)
+    local record = operations.get(id)
+
+    -- Cancelled while the token resolved. Nothing has been written yet, so
+    -- there is nothing to clean up and nothing to report but the cancel.
+    if record ~= nil and (record.state == 'cancelling' or record.state == 'cancelled') then
+      return vim.notify('Clone cancelled.', vim.log.levels.INFO)
+    end
+
+    M._clone(util.build_github_remote_url(owner, repository, protocol), destination, token, id)
   end)
 end
 
@@ -408,7 +469,8 @@ end
 ---@param url string
 ---@param destination string
 ---@param token string|nil
-function M._clone(url, destination, token)
+---@param id number|nil The record registered before the resolution
+function M._clone(url, destination, token, id)
   local env = {
     -- Not optional. Cloning a private repository over https makes git ask for
     -- credentials, and under `vim.system` there is no terminal to ask on, so
@@ -443,6 +505,7 @@ function M._clone(url, destination, token)
   end
 
   util.git_async({ 'clone', url, destination }, {
+    id = id,
     label = 'clone ' .. url,
     target = destination,
     progress = true,
@@ -465,8 +528,17 @@ end
 ---Visible in the registry rather than silent: it deletes a directory tree, and
 ---work that deletes something the user can see should be something they can
 ---see too.
+---
+---Usually there is nothing to remove. A cancel sends `SIGTERM` first, and git
+---removes the partial clone it created before it exits, so only a clone that
+---had to be killed outright leaves a directory behind. Reporting that as a
+---removal that failed told the user to clean up something already gone.
 ---@param destination string
 function M._clean_clone(destination)
+  if vim.fn.isdirectory(destination) == 0 then
+    return vim.notify('Cancelled. Nothing was left behind at ' .. destination .. '.', vim.log.levels.INFO)
+  end
+
   local id = operations.start({ kind = 'clean', label = 'remove ' .. destination, target = destination })
   local removed = vim.fn.delete(destination, 'rf') == 0
 
