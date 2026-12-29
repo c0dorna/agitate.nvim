@@ -778,11 +778,12 @@ end
 ---@param owner string
 ---@param repository string
 ---@return string|nil branch
+---@return string|nil refusal Why there is no branch, phrased to follow "Error: "
 function M._checkout_branch(number, head, owner, repository)
   local ref = (head or {}).ref
 
   if type(ref) ~= 'string' or ref == '' then
-    return nil
+    return nil, 'GitHub reported no head branch for #' .. number .. '.'
   end
 
   local full_name = ((head or {}).repo or {}).full_name
@@ -798,7 +799,7 @@ function M._checkout_branch(number, head, owner, repository)
   -- it is handed to. git refuses to create such a branch, so this only guards
   -- against a head ref that arrives looking like one.
   if branch:sub(1, 1) == '-' then
-    return nil
+    return nil, 'the head branch of #' .. number .. ' begins with `-`, which git reads as an option rather than a name.'
   end
 
   return branch
@@ -853,10 +854,10 @@ function M._checkout(resolved, number, directory)
       return agitate_error.throw(pull)
     end
 
-    local branch = M._checkout_branch(number, pull.head, resolved.owner, resolved.repository)
+    local branch, refusal = M._checkout_branch(number, pull.head, resolved.owner, resolved.repository)
 
     if not branch then
-      return agitate_error.throw('core.pr.Checkout -- Error: GitHub reported no usable head branch for #' .. number .. '.')
+      return agitate_error.throw('core.pr.Checkout -- Error: ' .. refusal)
     end
 
     util.git_async({ 'rev-parse', '--verify', '--quiet', 'refs/heads/' .. branch }, {
@@ -866,10 +867,27 @@ function M._checkout(resolved, number, directory)
       -- A refusal rather than a force. `fetch` into an existing branch can
       -- discard commits that exist nowhere else, and the user can rename or
       -- delete the branch themselves if that is what they meant.
+      --
+      -- Which refusal depends on where the user is standing: git will not
+      -- rename or delete the branch that is checked out, so telling them to do
+      -- that leaves them with nothing to try. Standing on it is not a failure
+      -- at all, so it reports rather than throws.
       if exists then
-        return agitate_error.throw(
-          'core.pr.Checkout -- Error: `' .. branch .. '` already exists here. Rename or delete it first, then check #' .. number .. ' out again.'
-        )
+        return util.current_branch(function(current)
+          if current == branch then
+            return vim.notify('#' .. number .. ' is already checked out as `' .. branch .. '`.', vim.log.levels.INFO)
+          end
+
+          agitate_error.throw(
+            'core.pr.Checkout -- Error: `'
+              .. branch
+              .. '` already exists here. Switch to it with `git checkout '
+              .. branch
+              .. '`, or rename or delete it and check #'
+              .. number
+              .. ' out again.'
+          )
+        end, directory)
       end
 
       -- `pull/N/head` works whether or not the head is a fork, which is why

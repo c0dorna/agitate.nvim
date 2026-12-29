@@ -621,11 +621,66 @@ describe('core.pr checkout', function()
     assert.is_nil(notified:find('origin', 1, true))
   end)
 
-  it('refuses a head whose name would be read as an option', function()
+  -- Two different problems answered with one sentence, and only this one is
+  -- something the user can act on at all.
+  it('refuses a head whose name would be read as an option, and says which it is', function()
     pull = { number = 7, head = { ref = '-rf', repo = { full_name = 'acme/agitate' } } }
 
     core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
 
+    assert.is_nil(ran('fetch'))
+    assert.is_truthy(notified:find('begins with', 1, true))
+  end)
+
+  it('says GitHub reported no head branch when there is none', function()
+    pull = { number = 7, head = { repo = { full_name = 'acme/agitate' } } }
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_nil(ran('fetch'))
+    assert.is_truthy(notified:find('no head branch', 1, true))
+    assert.is_nil(notified:find('begins with', 1, true))
+  end)
+
+  -- git refuses to rename or delete the branch the user is standing on, so
+  -- telling them to do that leaves them with nothing to try. Nothing failed
+  -- here either: they already have what they asked for.
+  it('reports a pull request that is already checked out rather than refusing', function()
+    util.git_async = function(argv, _, callback)
+      runs[#runs + 1] = argv
+
+      if argv[1] == 'symbolic-ref' then
+        return callback({ 'feature' }, true, false)
+      end
+
+      callback({ 'refs/heads/feature' }, argv[1] == 'rev-parse', false)
+
+      return 1
+    end
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('already checked out', 1, true))
+    assert.is_nil(notified:find('Rename or delete', 1, true))
+    assert.is_nil(ran('fetch'))
+  end)
+
+  it('names the branch to switch to when it exists but is not checked out', function()
+    util.git_async = function(argv, _, callback)
+      runs[#runs + 1] = argv
+
+      if argv[1] == 'symbolic-ref' then
+        return callback({ 'main' }, true, false)
+      end
+
+      callback({ 'refs/heads/feature' }, argv[1] == 'rev-parse', false)
+
+      return 1
+    end
+
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_truthy(notified:find('git checkout feature', 1, true))
     assert.is_nil(ran('fetch'))
   end)
 
