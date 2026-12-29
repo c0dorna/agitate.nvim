@@ -469,11 +469,14 @@ function M.Clone(optional_parameters)
 
   local destination = M._clone_destination(parameters['-d'], repository)
 
-  -- git refuses a destination that is not an empty directory, but an empty one
-  -- it would clone into, and the cancel path must never remove a directory the
-  -- user made themselves.
-  if vim.fn.isdirectory(destination) == 1 then
-    return agitate_error.throw('core.repo.Clone -- Error: `' .. destination .. '` already exists. Pass another destination.')
+  -- An empty directory is somewhere to clone into, which is what plain `git
+  -- clone` does with one, so refusing it only made the user move a directory
+  -- they had just made. A directory with anything in it is refused here rather
+  -- than left to git, so the message names the destination.
+  local existing_destination = vim.fn.isdirectory(destination) == 1
+
+  if existing_destination and #vim.fn.readdir(destination) > 0 then
+    return agitate_error.throw('core.repo.Clone -- Error: `' .. destination .. '` already exists and is not empty. Pass another destination.')
   end
 
   local protocol = options.repo.init.remote_protocol
@@ -506,8 +509,10 @@ function M.Clone(optional_parameters)
   local service_token = require('agitate.service.token')
 
   -- Read before the clone runs, while the answer is still "what was here
-  -- before Agitate touched anything".
-  local created_root = M._clone_root(destination)
+  -- before Agitate touched anything". A destination that was already there is
+  -- the user's: the clone fills it, and a cancel empties it again rather than
+  -- taking the directory with it.
+  local created_root = not existing_destination and M._clone_root(destination) or nil
 
   local function clone(token)
     local record = operations.get(id)
@@ -613,7 +618,9 @@ function M._clone(url, destination, token, id, created_root)
     end
 
     if cancelled then
-      return M._clean_clone(created_root or destination)
+      -- With no created root, the destination was already there: its contents
+      -- go and the directory stays.
+      return M._clean_clone(created_root or destination, created_root == nil)
     end
 
     local reported = table.concat(output, '\n')
@@ -651,6 +658,35 @@ function M._clone(url, destination, token, id, created_root)
   end)
 end
 
+---Removes what a cancelled clone wrote into a directory that was already there.
+---
+---The directory itself stays: the user made it. It was empty when the clone
+---started, which is the only reason it was cloned into, so everything in it now
+---came from the clone and nothing here has to guess.
+---@param destination string
+function M._empty_clone(destination)
+  local entries = vim.fn.readdir(destination)
+
+  if #entries == 0 then
+    return vim.notify('Cancelled. Nothing was left behind in ' .. destination .. '.', vim.log.levels.INFO)
+  end
+
+  local id = operations.start({ kind = 'clean', label = 'empty ' .. destination, target = destination })
+  local emptied = true
+
+  for _, entry in ipairs(entries) do
+    emptied = vim.fn.delete(destination .. '/' .. entry, 'rf') == 0 and emptied
+  end
+
+  operations.finish(id, emptied and 'done' or 'failed')
+
+  if not emptied then
+    return agitate_error.throw('core.repo.Clone -- Error: cancelled, but `' .. destination .. '` could not be emptied.')
+  end
+
+  vim.notify('Cancelled. Emptied the half written clone out of ' .. destination .. ', which was here before.', vim.log.levels.INFO)
+end
+
 ---Removes what a cancelled clone left behind, as an operation of its own.
 ---
 ---Visible in the registry rather than silent: it deletes a directory tree, and
@@ -662,9 +698,14 @@ end
 ---had to be killed outright leaves a directory behind. Reporting that as a
 ---removal that failed told the user to clean up something already gone.
 ---@param destination string What to remove: the clone, or the topmost directory created to hold it
-function M._clean_clone(destination)
+---@param keep_directory boolean|nil The destination was the user's, so empty it rather than removing it
+function M._clean_clone(destination, keep_directory)
   if vim.fn.isdirectory(destination) == 0 then
     return vim.notify('Cancelled. Nothing was left behind at ' .. destination .. '.', vim.log.levels.INFO)
+  end
+
+  if keep_directory then
+    return M._empty_clone(destination)
   end
 
   local id = operations.start({ kind = 'clean', label = 'remove ' .. destination, target = destination })

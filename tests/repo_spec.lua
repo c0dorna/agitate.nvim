@@ -6,7 +6,7 @@ describe('core.repo clone', function()
   local operations = require('agitate.operations')
   local original = {}
   local runs, options_of, notified, cancelled, deleted, existing
-  local lookups, quiet_asks, full_asks, cached_token, visibility, invalidations
+  local lookups, quiet_asks, full_asks, cached_token, visibility, invalidations, contents
 
   before_each(function()
     original = {
@@ -19,6 +19,7 @@ describe('core.repo clone', function()
       notify = vim.notify,
       delete = vim.fn.delete,
       isdirectory = vim.fn.isdirectory,
+      readdir = vim.fn.readdir,
       getcwd = vim.fn.getcwd,
       options = require('agitate.config').options,
     }
@@ -26,7 +27,7 @@ describe('core.repo clone', function()
     require('agitate').setup({ github_username = 'acme' })
 
     runs, options_of, notified, cancelled, deleted, existing = {}, {}, '', false, {}, {}
-    lookups, quiet_asks, full_asks, cached_token, visibility, invalidations = {}, 0, 0, nil, { known = true, public = false }, 0
+    lookups, quiet_asks, full_asks, cached_token, visibility, invalidations, contents = {}, 0, 0, nil, { known = true, public = false }, 0, {}
 
     -- The working directory exists, which is what stops the walk looking for
     -- the directories a clone has to create.
@@ -52,6 +53,10 @@ describe('core.repo clone', function()
 
     vim.fn.isdirectory = function(path)
       return existing[path] and 1 or 0
+    end
+
+    vim.fn.readdir = function(path)
+      return contents[path] or {}
     end
 
     -- Answers the way `vim.fn.delete` really does: 0 for a path it removed,
@@ -98,6 +103,7 @@ describe('core.repo clone', function()
     token.username, token.cached, github.is_public = original.username, original.cached, original.is_public
     token.invalidate = original.invalidate
     vim.fn.delete, vim.fn.isdirectory, vim.fn.getcwd = original.delete, original.isdirectory, original.getcwd
+    vim.fn.readdir = original.readdir
     require('agitate.config').options = original.options
   end)
 
@@ -196,13 +202,24 @@ describe('core.repo clone', function()
     assert.are.equal('0', options_of.clone.env.GIT_TERMINAL_PROMPT)
   end)
 
-  it('refuses a destination that is already there', function()
+  -- What plain `git clone` does: an empty directory is somewhere to clone
+  -- into, and refusing it made the user move a directory they had just made.
+  it('clones into an empty directory that is already there', function()
     existing['/tmp/work/agitate'] = true
 
     core.Clone({ 'octocat/agitate' })
 
+    assert.are.equal(1, #runs)
+  end)
+
+  it('refuses a destination that already holds something', function()
+    existing['/tmp/work/agitate'] = true
+    contents['/tmp/work/agitate'] = { 'README.md' }
+
+    core.Clone({ 'octocat/agitate' })
+
     assert.are.equal(0, #runs)
-    assert.is_truthy(notified:find('already exists', 1, true))
+    assert.is_truthy(notified:find('not empty', 1, true))
   end)
 
   it('refuses without a repository to clone', function()
@@ -523,6 +540,47 @@ describe('core.repo clone', function()
       core.Clone({ 'octocat/agitate', 'nested/deeper/agitate' })
 
       assert.are.same({ { path = '/tmp/work/nested', flags = 'rf' } }, deleted)
+    end)
+
+    -- The directory was the user's, and it was empty when the clone started,
+    -- so everything in it now came from the clone. Removing the directory
+    -- would take something the user made; leaving the contents would leave
+    -- half a repository in it.
+    it('empties a destination it found, rather than removing it', function()
+      cancelled = true
+      existing['/tmp/work/agitate'] = true
+
+      util.git_async = function(argv, opts, callback)
+        runs[#runs + 1] = argv
+        options_of[argv[1]] = opts
+
+        contents['/tmp/work/agitate'] = { '.git', 'README.md' }
+        existing['/tmp/work/agitate/.git'] = true
+        existing['/tmp/work/agitate/README.md'] = true
+
+        callback({}, false, true)
+
+        return 1
+      end
+
+      core.Clone({ 'octocat/agitate' })
+
+      assert.are.same({
+        { path = '/tmp/work/agitate/.git', flags = 'rf' },
+        { path = '/tmp/work/agitate/README.md', flags = 'rf' },
+      }, deleted)
+      assert.is_truthy(notified:find('was here before', 1, true))
+    end)
+
+    it('says nothing was left behind in a destination git emptied itself', function()
+      cancelled = true
+      existing['/tmp/work/agitate'] = true
+
+      core.Clone({ 'octocat/agitate' })
+
+      assert.are.same({}, deleted)
+      assert.is_truthy(notified:find('Cancelled', 1, true))
+      assert.is_nil(notified:find('There was an error', 1, true))
     end)
 
     -- The ordinary case: `SIGTERM` first, and git removes the directory it
