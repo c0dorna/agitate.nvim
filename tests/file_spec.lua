@@ -81,3 +81,73 @@ describe('core.file', function()
     end)
   end)
 end)
+
+describe('core.file funding', function()
+  local file = require('agitate.core.file')
+  local token = require('agitate.service.token')
+  local original = {}
+  local written, notified, cwd, login
+
+  before_each(function()
+    original = {
+      username = token.username,
+      notify = vim.notify,
+      writefile = vim.fn.writefile,
+      getcwd = vim.fn.getcwd,
+      filereadable = vim.fn.filereadable,
+      mkdir = vim.fn.mkdir,
+      options = require('agitate.config').options,
+    }
+
+    require('agitate').setup({})
+
+    written, notified, cwd, login = {}, '', '/tmp/first', nil
+
+    vim.notify = function(message)
+      notified = notified .. tostring(message)
+    end
+
+    vim.fn.getcwd = function()
+      return cwd
+    end
+
+    vim.fn.filereadable = function()
+      return 0
+    end
+
+    vim.fn.mkdir = function()
+      return 1
+    end
+
+    vim.fn.writefile = function(lines, path)
+      written[#written + 1] = { lines = lines, path = path }
+
+      return 0
+    end
+
+    token.username = function(callback)
+      login = callback
+    end
+  end)
+
+  after_each(function()
+    token.username, vim.notify = original.username, original.notify
+    vim.fn.writefile, vim.fn.getcwd = original.writefile, original.getcwd
+    vim.fn.filereadable, vim.fn.mkdir = original.filereadable, original.mkdir
+    require('agitate.config').options = original.options
+  end)
+
+  -- The login is a network call, and the user is free to move while it runs.
+  -- The funding file belongs to the repository they were in when they asked.
+  it('writes the funding file where the command was given, not where it ends', function()
+    file.Funding({})
+
+    assert.are.equal(0, #written)
+
+    cwd = '/tmp/second'
+    login('octocat', 'gh')
+
+    assert.are.equal('/tmp/first/.github/FUNDING.yml', written[1].path)
+    assert.is_truthy(table.concat(written[1].lines, '\n'):find('octocat', 1, true))
+  end)
+end)

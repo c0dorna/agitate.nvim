@@ -153,18 +153,36 @@ function M.Init(optional_parameters)
     return agitate_error.throw('core.repo.Init -- Error: undefined GitHub username or repository name')
   end
 
+  -- Resolved once, before anything can move. `Init` initialises the directory
+  -- the user was in when they typed the command, and the repository is named
+  -- after it, so reading it again after an asynchronous login would let a `:cd`
+  -- in that window initialise one directory under another one's name. The
+  -- README is written here rather than by git, so it has to agree.
+  local directory = vim.fn.getcwd()
+
   if not github_username then
     -- Asked before anything is written or committed, so a run that cannot
     -- name its remote stops before it has touched the working tree. The
-    -- repository name is already settled, so the retry only needs the login.
+    -- repository name and the directory are already settled, so the retry
+    -- only needs the login.
     return require('agitate.service.token').username(function(login)
       if not login then
         return agitate_error.throw('core.repo.Init -- Error: undefined GitHub username or repository name')
       end
 
-      M.Init({ '-r', github_repository_name, '-u', login })
+      M._init(github_repository_name, login, directory)
     end)
   end
+
+  M._init(github_repository_name, github_username, directory)
+end
+
+---Initialises a repository once its name, account and directory are settled.
+---@param github_repository_name string
+---@param github_username string
+---@param directory string The directory the command was invoked in
+function M._init(github_repository_name, github_username, directory)
+  local options = require('agitate.config').options
 
   -- The option is documented and typed as optional, so an absent value means
   -- the default rather than a mistake. Only a value that is present and wrong
@@ -185,7 +203,7 @@ function M.Init(optional_parameters)
   -- ran through a shell with the repository name interpolated unescaped. The
   -- result is checked, so a readonly directory is reported here rather than
   -- surfacing as a confusing `git add` failure two steps later.
-  if vim.fn.writefile({ '# ' .. github_repository_name }, 'README.md', 'a') ~= 0 then
+  if vim.fn.writefile({ '# ' .. github_repository_name }, directory .. '/README.md', 'a') ~= 0 then
     return agitate_error.throw('core.repo.Init -- Error: could not write README.md')
   end
   -- Run through git directly rather than `:G`. Every one of these
@@ -212,12 +230,10 @@ function M.Init(optional_parameters)
     { 'push', '-u', 'origin', 'main', opts = { progress = true } },
   }
 
-  -- Explicitly the working directory, not the buffer's. `Init` initialises the
-  -- directory the user is in, and its README is written relative to `getcwd()`,
-  -- so letting git resolve the buffer's directory instead would split one
-  -- command across two places: README here, `git init` there.
-  local directory = vim.fn.getcwd()
-
+  -- Explicitly the directory the command was given in, not the buffer's.
+  -- `Init` initialises where the user is, and its README is written there, so
+  -- letting git resolve the buffer's directory instead would split one command
+  -- across two places: README here, `git init` there.
   util.git_sequence(steps, { directory = directory }, function(ran, step, output, cancelled)
     if not ran then
       -- Nothing is undone. The steps that ran left ordinary git state the user
