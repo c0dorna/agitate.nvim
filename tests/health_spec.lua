@@ -215,4 +215,38 @@ describe('health', function()
 
     assert.is_truthy(notified:find('gh auth token', 1, true))
   end)
+
+  -- The shape the real resolver produces: the first call answers on the main
+  -- loop, once the command has run, and every call after it answers in place
+  -- from the session cache. Stubbing both halves is what makes the second run
+  -- of the report mean anything, since a stub that always answers in place
+  -- would report in full even if the module never cached at all.
+  it('reports in place on the run after the resolution settled', function()
+    local settled = false
+
+    token.resolve = function(callback)
+      if settled then
+        return callback('ghp_secret', 'command')
+      end
+
+      vim.schedule(function()
+        settled = true
+        callback('ghp_secret', 'command')
+      end)
+    end
+
+    health.check()
+
+    assert.is_truthy(said():find('GitHub access token: pending', 1, true))
+
+    vim.wait(2000, function()
+      return settled
+    end)
+
+    reported = {}
+    health.check()
+
+    assert.is_truthy(said():find('ok: GitHub access token resolved from', 1, true))
+    assert.is_nil(said():find('GitHub access token: pending', 1, true))
+  end)
 end)

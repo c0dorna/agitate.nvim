@@ -479,7 +479,7 @@ describe('core.pr checkout', function()
   local util = require('agitate.util')
   local core = require('agitate.core.pr')
   local original_get, original_async, original_notify, original_options, original_origin
-  local pull, runs, failures, notified, ran, origin
+  local pull, runs, options_of, failures, notified, ran, origin
 
   before_each(function()
     original_get, original_async = github.get_pull_request, util.git_async
@@ -487,7 +487,7 @@ describe('core.pr checkout', function()
     original_origin = util.origin_repository
     require('agitate').setup({ github_username = 'acme', github_access_token = 'token' })
 
-    runs, failures, notified = {}, {}, ''
+    runs, options_of, failures, notified = {}, {}, {}, ''
 
     -- The existence check runs first in every path, so the steps are found by
     -- their subcommand rather than by position.
@@ -513,8 +513,9 @@ describe('core.pr checkout', function()
       callback(true, pull)
     end
 
-    util.git_async = function(argv, _, callback)
+    util.git_async = function(argv, opts, callback)
       runs[#runs + 1] = argv
+      options_of[argv[1]] = opts
 
       -- `rev-parse --verify --quiet` exits non-zero for a ref that is not
       -- there, which is the ordinary answer here: no local branch yet.
@@ -541,6 +542,21 @@ describe('core.pr checkout', function()
     -- name as a path and restores that file from the index, which checks out
     -- no branch at all and discards whatever was uncommitted in it.
     assert.are.same({ 'checkout', 'feature', '--' }, ran('checkout'))
+  end)
+
+  -- A fetch can run for minutes on a large pull request, and every step has
+  -- to run in the directory the command was invoked from rather than in
+  -- whatever buffer happens to be current by the time the step starts.
+  it('reports progress for the fetch and runs every step in one directory', function()
+    core.Checkout({ '-n', '7', '-u', 'acme', '-r', 'agitate' })
+
+    assert.is_true(options_of.fetch.progress)
+
+    local directory = options_of['rev-parse'].directory
+
+    assert.is_not_nil(directory)
+    assert.are.equal(directory, options_of.fetch.directory)
+    assert.are.equal(directory, options_of.checkout.directory)
   end)
 
   -- A fork's branch name is whatever its author called it, and `main` or
